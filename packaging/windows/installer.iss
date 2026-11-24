@@ -1,7 +1,7 @@
 ; Inno Setup script — builds OrbitDisplayStudio-Setup.exe from dist\OrbitDisplayStudio.exe
 ; iscc packaging\windows\installer.iss
 #define AppName "Orbit Display Studio"
-#define AppVersion "1.1.0"
+#define AppVersion "1.1.1"
 #ifndef SrcDir
   #define SrcDir "..\..\dist"
 #endif
@@ -15,7 +15,7 @@ AppPublisherURL=https://github.com/ItzmeAntor/orbit-display-studio
 AppSupportURL=https://github.com/ItzmeAntor/orbit-display-studio/issues
 AppUpdatesURL=https://github.com/ItzmeAntor/orbit-display-studio/releases
 AppCopyright=Copyright (C) 2026 Antor
-VersionInfoVersion=1.1.0.0
+VersionInfoVersion=1.1.1.0
 VersionInfoCompany=Antor
 VersionInfoDescription=Orbit Display Studio Setup
 SetupIconFile=orbit.ico

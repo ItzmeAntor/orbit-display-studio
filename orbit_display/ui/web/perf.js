@@ -86,10 +86,11 @@ export async function initPerf(sceneRef, settings) {
 }
 
 export function updatePerf(settings) {
-  if ("performance" in settings) { perf.setting = settings.performance; perf.autoTier = null; }
+  const before = `${perf.setting}|${perf.animations}|${perf.fpsLimit}`;
+  if ("performance" in settings && settings.performance !== perf.setting) { perf.setting = settings.performance; perf.autoTier = null; }
   if ("animations" in settings) perf.animations = settings.animations;
   if ("fps_limit" in settings) perf.fpsLimit = Number(settings.fps_limit);
-  apply();
+  if (before !== `${perf.setting}|${perf.animations}|${perf.fpsLimit}`) apply();
 }
 
 // Auto mode: if the scene can't hold its frame-rate target for ~4 s, drop one tier.

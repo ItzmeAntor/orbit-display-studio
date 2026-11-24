@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 — 2026-11-24
+* Fixed: turning Settings switches (Reduce animations, 3D acceleration) on and off quickly could start extra animation loops, making the 3D background spin too fast, stutter and use more CPU.
+* Fixed: a switch could show the wrong position after fast taps or a failed save; switches now save one change at a time and snap back if saving fails.
+* Settings changes are saved strictly in order.
+
+
 ## 1.1.0 — 2026-11-24
 * Performance system: GPU (WebGL) particle renderer with Canvas fallback, Auto/High/Balanced/Low modes with live downgrade, animations on/off, frame-rate limit, and a hardware-acceleration switch with one-click restart (`--gpu` / `--no-gpu`).
 * Simple Settings menu (gear button, Ctrl+,) with 3D acceleration and Reduce animations switches, plus an Advanced settings page.

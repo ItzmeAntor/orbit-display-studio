@@ -62,7 +62,8 @@ export class Scene {
     this.setAccent("#ff7a1a");
     this.seed();
     this.resize = this.resize.bind(this);
-    this.frame = this.frame.bind(this);
+    this.loopGen = 0;
+    this.rafId = 0;
     new ResizeObserver(this.resize).observe(canvas);
     document.addEventListener("visibilitychange", () => (document.hidden ? this.stop() : this.start()));
     this.resize();
@@ -162,17 +163,21 @@ export class Scene {
     this.last = performance.now();
     this.fpsWindow = this.last;
     this.frames = 0;
-    requestAnimationFrame(this.frame);
+    const gen = ++this.loopGen; // a frame from an older loop must never keep running
+    this.rafId = requestAnimationFrame((now) => this.frame(now, gen));
   }
 
   stop() {
     this.running = false;
+    this.loopGen++;
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
     this.fps = 0;
   }
 
-  frame(now) {
-    if (!this.running) return;
-    requestAnimationFrame(this.frame);
+  frame(now, gen) {
+    if (!this.running || gen !== this.loopGen) return;
+    this.rafId = requestAnimationFrame((t) => this.frame(t, gen));
     // Frame-rate cap: skip display refreshes until the next slot.
     if (this.fpsCap && now - this.lastDraw < 1000 / this.fpsCap - 1.5) return;
     this.lastDraw = now;

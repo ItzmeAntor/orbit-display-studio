@@ -30,10 +30,23 @@ function statBlock({ title, note, big, segments = [], footnote, boxed }) {
 
 function sw(checked, onchange, label, disabled = false) {
   const b = h("button.switch", { role: "switch", "aria-checked": String(!!checked), "aria-label": label, disabled });
-  b.addEventListener("click", () => {
-    const v = b.getAttribute("aria-checked") !== "true";
+  let busy = false;
+  b.addEventListener("click", async () => {
+    if (busy) return; // ignore clicks while the previous change is still being saved
+    const before = b.getAttribute("aria-checked") === "true";
+    const v = !before;
+    busy = true;
+    b.setAttribute("aria-busy", "true");
     b.setAttribute("aria-checked", String(v));
-    onchange(v);
+    try {
+      await onchange(v);
+    } catch (e) {
+      b.setAttribute("aria-checked", String(before)); // show the real state again
+      toast(e?.message || t("saveFailed", "Couldn't save that change"), "err");
+    } finally {
+      busy = false;
+      b.removeAttribute("aria-busy");
+    }
   });
   return b;
 }
@@ -847,11 +860,17 @@ async function loadSettings() {
   return get("/api/v1/settings");
 }
 
-async function saveSettings(patch) {
-  const st = await post("/api/v1/settings", patch);
-  localStorage.setItem("orbit.settings", JSON.stringify(st));
-  (await import("./perf.js")).updatePerf(patch);
-  return st;
+let saveChain = Promise.resolve();
+function saveSettings(patch) {
+  // Queue saves so fast taps can't overlap or finish out of order.
+  const run = saveChain.then(async () => {
+    const st = await post("/api/v1/settings", patch);
+    localStorage.setItem("orbit.settings", JSON.stringify(st));
+    (await import("./perf.js")).updatePerf(st);
+    return st;
+  });
+  saveChain = run.catch(() => {});
+  return run;
 }
 
 /** One friendly settings row: icon · title + description · control on the right. */
@@ -891,8 +910,7 @@ const settings = {
       banner.paint(st);
     }, t("accel3d", "3D acceleration"), !native);
     // Reduce animations
-    const reduced = perf.motionReduced;
-    const motionSwitch = sw(reduced, async (v) => {
+    const motionSwitch = sw(perf.motionReduced, async (v) => {
       st = await saveSettings({ animations: v ? "off" : "on" });
       toast(v ? t("animsOff", "Animations reduced") : t("animsOn", "Animations on"), "ok");
     }, t("reduceAnim", "Reduce animations"));

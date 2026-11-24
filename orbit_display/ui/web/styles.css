@@ -333,6 +333,7 @@ textarea { font: 12.5px/1.5 var(--mono); min-height: 160px; resize: vertical; }
 .switch[aria-checked=true] { background: var(--sheet-ink); }
 .switch[aria-checked=true]::after { transform: translateX(18px); }
 .switch:disabled { opacity: .4; }
+.switch[aria-busy=true] { opacity: .75; cursor: progress; }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .btn { padding: 10px 16px; border-radius: 999px; background: var(--sheet-ink); color: #fff; font-weight: 600; font-size: 13.5px; transition: transform .2s var(--spring), opacity .2s; }
 .btn:hover { transform: translateY(-1px); }
