@@ -12,7 +12,6 @@ Brightness, color, HDR, overdrive, Adaptive-Sync, profiles and automation — fo
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-ff7a1a"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1f1a1d">
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-1f1a1d">
-  <a href="https://github.com/ItzmeAntor/orbit-display-studio/actions"><img alt="CI" src="https://github.com/ItzmeAntor/orbit-display-studio/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 <p align="center">
@@ -33,7 +32,7 @@ Made by **Antor**.
 
 | Platform | Get it |
 |---|---|
-| Windows 10/11 | `OrbitDisplayStudio-1.0.0-Setup.exe` (installer) or `OrbitDisplayStudio.exe` (portable) from [Releases](https://github.com/ItzmeAntor/orbit-display-studio/releases/latest) |
+| Windows 10/11 | `OrbitDisplayStudio-1.1.0-Setup.exe` (installer) or `OrbitDisplayStudio.exe` (portable) from [Releases](https://github.com/ItzmeAntor/orbit-display-studio/releases/latest) |
 | macOS / Linux | Run from source (below) or build your own app with `python build.py` |
 
 > Orbit runs as **administrator** on Windows because it controls monitor hardware directly. Windows shows a permission prompt when it starts. Choose "Start Orbit when I sign in" in the installer to start it in the tray without a prompt each time.
