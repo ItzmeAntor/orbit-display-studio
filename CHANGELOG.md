@@ -1,0 +1,12 @@
+# Changelog
+
+## 1.0.0 — 2026-11-24
+First public release: a vendor-neutral, cross-platform rewrite of Acer Display Studio.
+
+* New cinematic UI (particle helix, brightness ring, tick ruler, card stack, white sheets) served to a native window or any browser.
+* Vendor packs (Acer verified; LG, Dell, Samsung, ASUS, BenQ, MSI and 15 more) with brand-neutral controls, firmware rules and guarded sequences; JSON user packs created from register scans.
+* Platform backends for Windows, Linux (native i2c-dev + ddcutil, xrandr, sysfs) and macOS (CoreGraphics, m1ddc/ddcctl), plus a demo backend.
+* Profiles that work across brands with software fallbacks; day/evening/night schedule; per-app rules; hotkeys; wake recovery.
+* Hardened local REST API (Host/Origin checks, JSON-only writes, optional API key) with OpenAPI and a docs page.
+* 13 UI languages including RTL Arabic; keyboard, reduced-motion and high-contrast support.
+* Imports Acer Display Studio profiles.

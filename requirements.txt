@@ -1,0 +1,12 @@
+# Orbit Display Studio
+# The engine, REST API, browser UI and CLI need only Python 3.10+ (standard library).
+# These optional packages add the native desktop window and the tray icon:
+pywebview>=5.0
+pystray>=0.19
+pillow>=10.0
+# Windows: pywebview uses Edge WebView2 (preinstalled on Windows 10/11).
+# Linux:   pywebview needs GTK (python3-gi, gir1.2-webkit2-4.1) or Qt; without it Orbit opens in your browser.
+
+# Development / packaging
+pytest>=8
+pyinstaller>=6.10

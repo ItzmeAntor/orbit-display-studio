@@ -1,0 +1,6 @@
+# Lets members of the "i2c" group talk DDC/CI to monitors without root.
+#   sudo cp 45-orbit-display-i2c.rules /etc/udev/rules.d/ && sudo groupadd -f i2c && sudo usermod -aG i2c $USER
+#   echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf && sudo modprobe i2c-dev && sudo udevadm trigger
+KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+# Built-in backlight without root
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"

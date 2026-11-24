@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Orbit Display Studio
+GenericName=Monitor Control
+Comment=Brightness, color, gaming features and profiles for any monitor
+Exec=orbit-display
+Icon=orbit-display
+Terminal=false
+Categories=Settings;HardwareSettings;Utility;
+Keywords=monitor;display;brightness;ddc;hdr;

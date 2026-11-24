@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="author" content="Antor">
+  <meta name="description" content="Orbit Display Studio — control brightness, color, gaming features and profiles on any monitor.">
+  <title>Orbit Display Studio</title>
+  <link rel="icon" href="assets/orbit.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main class="app" id="app">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header class="top">
+      <a class="brand" href="#" aria-label="Orbit Display Studio">
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="21" fill="none" stroke="#fff" stroke-width="3"/>
+          <ellipse cx="24" cy="24" rx="21" ry="8.5" fill="none" stroke="#fff" stroke-width="2.4" transform="rotate(-32 24 24)"/>
+          <circle cx="24" cy="24" r="6" fill="#fff"/>
+          <circle cx="40.5" cy="13.5" r="3.2" fill="#ff7a1a"/>
+        </svg>
+        <b>orbit</b>
+      </a>
+      <div class="top-mid">
+        <button class="help-btn" id="helpBtn" aria-label="Studio tools and help" data-i18n-aria="studioTools">?</button>
+        <div class="status" aria-live="polite"><span class="led" id="statusLed"></span><span id="statusText">Detecting displays…</span></div>
+      </div>
+      <button class="who" id="monitorBtn" aria-haspopup="dialog">
+        <span class="who-name"><span id="vendorName">Orbit</span><span id="modelName">Display</span></span>
+        <span class="avatar" id="avatar"></span>
+      </button>
+    </header>
+
+    <section class="hero" aria-label="Brightness">
+      <div class="ring" id="ring" role="slider" tabindex="0" aria-label="Brightness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-i18n-aria="brightness">
+        <div class="ring-core">
+          <span class="hero-label" data-i18n="heroLabel">Display Brightness</span>
+          <output class="hero-value" id="heroValue">0</output>
+        </div>
+      </div>
+    </section>
+
+    <section class="ruler-wrap">
+      <div class="pill" id="rulerPill">…</div>
+      <div class="ruler" id="ruler" role="slider" tabindex="0" aria-label="Brightness ruler" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    </section>
+
+    <section class="stack" aria-label="Studio">
+      <article class="card dark snapshot" id="cardSnapshot" role="button" tabindex="0" aria-expanded="false">
+        <h3 data-i18n="snapshot">Display Snapshot</h3>
+        <div class="foot">
+          <small data-i18n="recommendations">Recommendations</small>
+          <span class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        </div>
+        <div class="snap-text" id="snapText"></div>
+      </article>
+      <button class="card dark c-pic" data-open="picture">
+        <h3 data-i18n="pictureColor">Picture &amp; Color</h3>
+        <div class="foot"><small id="pictureMeta">…</small><span class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+      </button>
+      <button class="card glass warm c-game" data-open="gaming">
+        <h3 data-i18n="gamingMotion">Gaming &amp; Motion</h3>
+        <div class="foot"><span class="chip" id="gamingChip">…</span><span class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+      </button>
+      <button class="card glass cool c-prof" data-open="profiles">
+        <h3 data-i18n="profilesAuto">Profiles &amp; Automation</h3>
+        <div class="foot"><span class="chip" id="profilesChip">…</span><span class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+      </button>
+    </section>
+
+    <div class="popover" id="monitorPop" role="dialog" aria-label="Displays" hidden></div>
+  </main>
+
+  <div class="backdrop" id="sheetBackdrop" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-head">
+        <button class="round" id="sheetBack" aria-label="Back" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg></button>
+        <h2 id="sheetTitle">…</h2>
+        <button class="round" id="sheetClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <div class="safety" id="safety" role="alertdialog" aria-labelledby="safetyTitle" hidden>
+    <span class="count" id="safetyCount">10</span>
+    <div><b id="safetyTitle" data-i18n="keepChanges">Keep these display changes?</b><small data-i18n="revertingSoon">Orbit reverts automatically when the timer runs out.</small></div>
+    <button class="btn ghost" id="safetyRevert" data-i18n="revert">Revert</button>
+    <button class="btn" id="safetyKeep" data-i18n="keep">Keep</button>
+  </div>
+
+  <div class="lab" id="lab" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

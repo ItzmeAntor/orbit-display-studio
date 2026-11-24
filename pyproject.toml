@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orbit-display-studio"
+version = "1.0.0"
+description = "Universal monitor control: brightness, color, gaming features, profiles and automation for every brand on Windows, macOS and Linux."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Antor" }]
+maintainers = [{ name = "Antor" }]
+keywords = ["monitor", "ddc", "ddc-ci", "mccs", "brightness", "display", "hdr", "overdrive", "freesync", "kvm"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Win32 (MS Windows)",
+  "Environment :: MacOS X",
+  "Environment :: X11 Applications",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Hardware",
+]
+# The core (engine, REST API, browser UI, CLI) uses only the standard library.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/ItzmeAntor/orbit-display-studio"
+Issues = "https://github.com/ItzmeAntor/orbit-display-studio/issues"
+Releases = "https://github.com/ItzmeAntor/orbit-display-studio/releases"
+
+[project.optional-dependencies]
+desktop = ["pywebview>=5.0", "pystray>=0.19", "pillow>=10.0"]
+dev = ["pytest>=8", "pyinstaller>=6.10"]
+
+[project.scripts]
+orbit-display = "orbit_display.cli:main"
+
+[project.gui-scripts]
+orbit-display-gui = "orbit_display.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["orbit_display*"]
+
+[tool.setuptools.package-data]
+orbit_display = ["ui/web/*", "ui/web/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,15 @@
+name: Monitor support / vendor pack
+description: Share what works (or doesn't) on your monitor
+labels: [vendor-pack]
+body:
+  - type: input
+    id: model
+    attributes: { label: Monitor model and firmware }
+    validations: { required: true }
+  - type: input
+    id: pnp
+    attributes: { label: PNP code, description: "Shown in orbit-display --list-monitors (first 3 letters of the id, e.g. ACR, DEL, GSM)" }
+  - type: textarea
+    id: findings
+    attributes: { label: Registers you tested, description: "Code, values and what each value did. A JSON vendor pack is even better." }
+    validations: { required: true }
