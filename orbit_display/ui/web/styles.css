@@ -186,7 +186,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .card.warm h3, .card.cool h3 { text-shadow: 0 1px 10px rgba(0, 0, 0, .2); }
 @keyframes drift { from { transform: translate3d(-4%, -3%, 0) rotate(0deg); } to { transform: translate3d(4%, 3%, 0) rotate(8deg); } }
 
-.card.snapshot { grid-column: 1; grid-row: 3; min-height: 0; transform-origin: bottom right; transition: all .5s var(--ease); }
+.card.snapshot { grid-column: 1; grid-row: 3; min-height: 0; transform-origin: bottom right; transition: transform .35s var(--spring), background-color .4s var(--ease), color .4s var(--ease), box-shadow .4s; }
 .card.snapshot .arrow svg { transform: rotate(-90deg); transition: transform .4s var(--ease); }
 .card.snapshot.open {
   grid-row: 1 / span 3; background: var(--sheet); color: var(--sheet-ink); justify-content: flex-start; gap: 6px;
@@ -451,6 +451,31 @@ canvas.spark { height: 90px; }
 @media (max-height: 560px) { .sheet, .sheet.wide { max-height: 96vh; } }
 .scroll { overflow: auto; -webkit-overflow-scrolling: touch; }
 table.vcp { min-width: 520px; }
+/* ------------------------------------------------------------------ performance tiers */
+/* Balanced: keep the look, drop the most expensive moving effects. */
+[data-perf="balanced"] .card.warm::before, [data-perf="balanced"] .card.cool::before { animation: none; }
+[data-perf="balanced"] .card, [data-perf="balanced"] .popover { backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+[data-perf="balanced"] .backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(8, 6, 8, .7); }
+/* Low: no live blur, no filters, light shadows — solid colours that cost almost nothing to composite. */
+[data-perf="low"] .card, [data-perf="low"] .popover, [data-perf="low"] .pill, [data-perf="low"] .backdrop, [data-perf="low"] .lab-hud {
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+[data-perf="low"] .card.warm::before, [data-perf="low"] .card.cool::before { display: none; }
+[data-perf="low"] .card { box-shadow: 0 6px 14px rgba(0, 0, 0, .35); background-color: #262225; }
+[data-perf="low"] .card.warm { background: linear-gradient(120deg, #d8693f, #b9a7a8 60%, #9fd0e4); }
+[data-perf="low"] .card.cool { background: linear-gradient(130deg, #6aa5b3, #a86a52 60%, #b8775c); }
+[data-perf="low"] .popover { background: #1a1618; }
+[data-perf="low"] .pill { background: #1e1814; }
+[data-perf="low"] .backdrop { background: rgba(8, 6, 8, .8); }
+[data-perf="low"] .sheet, [data-perf="low"] .safety, [data-perf="low"] .toast { box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+[data-perf="low"] .avatar { box-shadow: 0 0 0 3px rgba(255, 190, 90, .25); }
+[data-perf="low"] .hero-value { text-shadow: none; }
+/* Animations off (user choice or system "reduce motion"). */
+[data-motion="reduce"] *, [data-motion="reduce"] *::before, [data-motion="reduce"] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important; scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

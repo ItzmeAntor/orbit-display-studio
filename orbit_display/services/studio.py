@@ -27,6 +27,7 @@ from ..vendors import SEMANTIC_VOCABULARY, VendorPack, VendorRegistry
 from .automation import Automation
 from .paths import APP_NAME, COPYRIGHT, PUBLISHER, REPO_URL, VERSION, app_home, sub
 from .profiles import ProfileStore
+from .settings import Settings
 
 PREFETCH = [0x10, 0x12, 0x14, 0x60, 0x62, 0x87, 0x8D]
 
@@ -43,6 +44,9 @@ class Studio:
         self.vendors = VendorRegistry(sub("vendors", self.home))
         self.ddc = DDCEngine(self.platform.transport, self._describe)
         self.profiles = ProfileStore(sub("profiles", self.home))
+        self.settings = Settings(self.home / "settings.json")
+        self.restart_requested = threading.Event()
+        self.runtime: dict[str, Any] = {"shell": "headless", "gpu_flags": "", "restart_supported": False}
 
         self.logs_dir = sub("logs", self.home)
         self.log_path = self.logs_dir / "orbit-display.log"
@@ -99,6 +103,19 @@ class Studio:
         out.write_text(json.dumps({"app": APP_NAME, "version": VERSION, "publisher": PUBLISHER, "platform": self.platform.describe(),
                                    "exported_at": datetime.now(timezone.utc).isoformat(), "errors": entries, "log_tail": tail}, indent=2), encoding="utf-8")
         return str(out)
+
+    def get_settings(self) -> dict[str, Any]:
+        return {**self.settings.get(), "runtime": dict(self.runtime)}
+
+    def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        self.settings.update(patch)
+        return self.get_settings()
+
+    def request_restart(self) -> dict[str, Any]:
+        if not self.runtime.get("restart_supported"):
+            raise UnsupportedFeatureError("Restart is only available in the desktop app. Close and reopen Orbit to apply.")
+        self.restart_requested.set()
+        return {"ok": True, "message": "Restarting Orbit…"}
 
     def about(self) -> dict[str, Any]:
         return {"app": APP_NAME, "version": VERSION, "publisher": PUBLISHER, "copyright": COPYRIGHT, "homepage": REPO_URL, "demo": self.demo, "home": str(self.home), "platform": self.platform.describe(),

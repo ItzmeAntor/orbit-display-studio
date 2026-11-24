@@ -3,6 +3,7 @@ import { Scene } from "./scene.js";
 import { h, svg, get, post, enc, toast, throttle, animateNumber, initials, vendorGradient } from "./lib.js";
 import { t, setLang, currentLang, applyStaticStrings } from "./i18n.js";
 import { PAGES } from "./pages.js";
+import { initPerf } from "./perf.js";
 
 export const state = {
   about: null,
@@ -415,7 +416,16 @@ async function boot() {
   const accent = localStorage.getItem("orbit.accent");
   if (accent) applyAccent(accent);
   syncLayout();
-  scene.start();
+  let settings = null;
+  try { settings = JSON.parse(localStorage.getItem("orbit.settings") || "null"); } catch { /* ignore */ }
+  try {
+    settings = await get("/api/v1/settings", { quiet: true });
+    localStorage.setItem("orbit.settings", JSON.stringify(settings));
+  } catch { /* use cached */ }
+  state.settings = settings;
+  await initPerf(scene, settings);
+  window.orbit = Object.freeze({ scene, state, perf: (await import("./perf.js")).perf }); // diagnostics handle
+  document.addEventListener("orbit:perf-downgrade", (e) => toast(t("perfDown", "Switched to {tier} mode to keep Orbit smooth on this PC.").replace("{tier}", t("tier_" + e.detail, e.detail)), "", t("performance", "Performance")));
   try {
     state.about = await get("/api/v1/about", { quiet: true });
   } catch {

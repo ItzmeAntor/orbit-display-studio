@@ -115,6 +115,18 @@ def build_router(s: Any) -> Router:  # noqa: C901 - flat route table on purpose
     def _(q: Request) -> Any:
         return s.about()
 
+    @A("GET", "/api/v1/settings", "System", "App settings: performance, animations, fps limit, hardware acceleration")
+    def _(q: Request) -> Any:
+        return s.get_settings()
+
+    @A("POST", "/api/v1/settings", "System", "Update app settings (partial)")
+    def _(q: Request) -> Any:
+        return s.update_settings(q.body or {})
+
+    @A("POST", "/api/v1/app/restart", "System", "Restart the desktop app (applies hardware acceleration changes)")
+    def _(q: Request) -> Any:
+        return s.request_restart()
+
     # ---------------- monitors
     @A("GET", "/api/v1/monitors", "Monitors", "List monitors (?fast=true&refresh=true)")
     def _(q: Request) -> Any:

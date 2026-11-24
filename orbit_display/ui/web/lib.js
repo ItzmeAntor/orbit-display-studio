@@ -179,7 +179,7 @@ export function throttle(fn, ms = 60) {
 export function animateNumber(el, to, ms = 500) {
   const from = Number(el.dataset.v ?? el.textContent) || 0;
   el.dataset.v = String(to);
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || from === to) {
+  if (document.documentElement.dataset.motion === "reduce" || from === to) {
     el.textContent = String(to);
     return;
   }

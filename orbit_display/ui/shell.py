@@ -3,6 +3,9 @@ falling back to the default browser. Also wires tray, crosshair and OSD overlays
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -13,13 +16,55 @@ from .overlay import OverlayHost
 from .tray import Tray
 
 
+GPU_ON_ARGS = "--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist"
+GPU_OFF_ARGS = "--disable-gpu --disable-gpu-compositing --disable-gpu-rasterization --disable-accelerated-2d-canvas"
+
+
+def apply_gpu_environment(enabled: bool) -> str:
+    """Configure the embedded browser engine BEFORE it starts. Returns a human description."""
+    def add(var: str, flags: str) -> None:
+        cur = os.environ.get(var, "")
+        os.environ[var] = (cur + " " + flags).strip() if flags not in cur else cur
+
+    if sys.platform == "win32":  # Edge WebView2 (Chromium)
+        add("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", GPU_ON_ARGS if enabled else GPU_OFF_ARGS)
+        return "WebView2 " + ("GPU" if enabled else "software (CPU)")
+    if sys.platform.startswith("linux"):  # WebKitGTK or QtWebEngine
+        if not enabled:
+            os.environ["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
+            os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
+            os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            add("QTWEBENGINE_CHROMIUM_FLAGS", GPU_OFF_ARGS)
+        else:
+            add("QTWEBENGINE_CHROMIUM_FLAGS", "--ignore-gpu-blocklist")
+        return "WebKit/Qt " + ("GPU" if enabled else "software (CPU)")
+    return "WKWebView (macOS always uses the GPU)"
+
+
+def relaunch_command() -> list[str]:
+    args = [a for a in sys.argv[1:] if a != "--restarted"] + ["--restarted"]
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    return [sys.executable, "-m", "orbit_display", *args]
+
+
 class Shell:
-    def __init__(self, studio: Any, *, host: str = "127.0.0.1", port: int = 8421, api_key: str | None = None) -> None:
+    def __init__(self, studio: Any, *, host: str = "127.0.0.1", port: int = 8421, api_key: str | None = None,
+                 restarted: bool = False, gpu: bool | None = None) -> None:
         self.s = studio
-        try:
-            self.status = studio.start_api(host, port, api_key=api_key)
-        except OSError:  # port busy (another Orbit or app): pick a free one
-            self.status = studio.start_api(host, 0, api_key=api_key)
+        self.gpu = studio.settings.value("hardware_acceleration") if gpu is None else bool(gpu)
+        studio.settings.applied_hardware_acceleration = self.gpu
+        deadline = time.monotonic() + (10.0 if restarted else 0.0)
+        while True:  # after a restart, wait for the previous instance to release the port
+            try:
+                self.status = studio.start_api(host, port, api_key=api_key)
+                break
+            except OSError:
+                if time.monotonic() < deadline:
+                    time.sleep(0.25)
+                    continue
+                self.status = studio.start_api(host, 0, api_key=api_key)  # port busy: pick a free one
+                break
         self.url = self.status["ui_url"] + (f"#key={api_key}" if api_key else "")
         self.overlay = OverlayHost()
         self.window: Any = None
@@ -31,6 +76,9 @@ class Shell:
         last_cross: dict[str, Any] | None = None
         last_ev = max([e["id"] for e in self.s.automation.osd_events(0)] or [0])
         while not self._stop.wait(0.25):
+            if self.s.restart_requested.is_set():
+                self.restart()
+                return
             try:
                 c = self.s.get_crosshair()
                 if c != last_cross:
@@ -63,6 +111,16 @@ class Shell:
                 pass
         webbrowser.open(self.url)
 
+    def restart(self) -> None:
+        try:
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+            subprocess.Popen(relaunch_command(), close_fds=True, creationflags=flags)
+        except Exception as exc:
+            self.s.log_error("shell", "Restart failed", str(exc))
+            self.s.restart_requested.clear()
+            return
+        self.quit()
+
     def quit(self) -> None:
         self._stop.set()
         try:
@@ -72,14 +130,17 @@ class Shell:
             pass
 
     def run(self, *, minimized: bool = False, browser: bool = False) -> int:
-        threading.Thread(target=self._watch, daemon=True, name="OrbitWatch").start()
-        self.tray.start()
         webview = None
         if not browser:
+            self.s.runtime.update(shell="native", gpu_flags=apply_gpu_environment(self.gpu), restart_supported=True)
             try:
                 import webview  # type: ignore[no-redef]
             except Exception:
                 webview = None
+        if webview is None:
+            self.s.runtime.update(shell="browser", gpu_flags="controlled by your browser", restart_supported=False)
+        threading.Thread(target=self._watch, daemon=True, name="OrbitWatch").start()
+        self.tray.start()
         try:
             if webview is None:
                 if not minimized:
@@ -110,7 +171,11 @@ class Shell:
                 return True
 
             self.window.events.closing += on_closing
-            webview.start(gui=None, debug=False, private_mode=False)
+            # Each rendering mode gets its own WebView2 profile: WebView2 refuses to share a profile
+            # between engines started with different GPU flags (0x8007139F), e.g. right after a restart.
+            storage = self.s.home / "webview" / ("gpu" if self.gpu else "software")
+            storage.mkdir(parents=True, exist_ok=True)
+            webview.start(gui=None, debug=False, private_mode=False, storage_path=str(storage))
             return 0
         finally:
             self._stop.set()

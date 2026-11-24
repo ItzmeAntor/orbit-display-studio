@@ -78,14 +78,26 @@ sys.modules["pytest"] = shim
 class MonkeyPatch:
     def __init__(self):
         self._undo = []
+        self._env = []
 
     def setattr(self, obj, name, value):
         self._undo.append((obj, name, getattr(obj, name)))
         setattr(obj, name, value)
 
+    def delenv(self, name, raising=True):
+        import os
+        if name not in os.environ:
+            if raising:
+                raise KeyError(name)
+            return
+        self._env.append((name, os.environ.pop(name)))
+
     def undo(self):
+        import os
         for obj, name, old in reversed(self._undo):
             setattr(obj, name, old)
+        for name, old in reversed(self._env):
+            os.environ[name] = old
 
 
 class CapSys:

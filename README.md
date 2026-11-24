@@ -58,6 +58,7 @@ Made by **Antor**.
 | **Safe by default** | 10-second keep-or-revert timer for mode/HDR changes, confirmation for destructive registers, scoped resets, snapshot/restore. |
 | **Everywhere** | Windows (dxva2, DisplayConfig, `\\.\LCD`, NVAPI), Linux (native `/dev/i2c`, ddcutil, xrandr, sysfs), macOS (CoreGraphics, m1ddc/ddcctl). A **demo mode** simulates monitors so you can explore without hardware. |
 | **Scriptable** | CLI one-shots, REST API with OpenAPI + docs page, Home Assistant YAML, Stream Deck presets, webhooks. |
+| **Runs on any PC** | Particles render on the GPU with WebGL (≈0.7 ms per frame), with a Canvas fallback. Performance modes Auto / High / Balanced / Low, Animations on/off, frame-rate limit, and a hardware-acceleration switch for old or problematic GPUs. Auto detects your hardware and steps down by itself if it stutters. |
 | **Accessible & global** | Keyboard-operable slider ring and ruler, focus-trapped sheets, reduced-motion and high-contrast support, 13 languages including RTL Arabic. |
 
 ## Quick start
@@ -106,6 +107,8 @@ orbit-display --input hdmi2                    # works with LG's vendor input re
 orbit-display --hdr toggle
 orbit-display --vcp-get 0x10  ·  --vcp-set 0x10=60  ·  --scan
 orbit-display --api-only --port 8421 --api-key s3cret
+orbit-display --no-gpu                         # software rendering for old/buggy GPU drivers
+orbit-display --performance low                # save a performance mode (auto | high | balanced | low)
 orbit-display --smoke-test
 ```
 

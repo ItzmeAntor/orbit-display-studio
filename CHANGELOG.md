@@ -10,3 +10,5 @@ First public release: a vendor-neutral, cross-platform rewrite of Acer Display S
 * Hardened local REST API (Host/Origin checks, JSON-only writes, optional API key) with OpenAPI and a docs page.
 * 13 UI languages including RTL Arabic; keyboard, reduced-motion and high-contrast support.
 * Imports Acer Display Studio profiles.
+* Performance system: GPU (WebGL) particle renderer with Canvas fallback, Auto/High/Balanced/Low modes with live downgrade, animations on/off, frame-rate limit, and a hardware-acceleration switch with one-click restart (`--gpu` / `--no-gpu`).
+* Responsive layout for any window size, from 4K desktops to narrow windows.

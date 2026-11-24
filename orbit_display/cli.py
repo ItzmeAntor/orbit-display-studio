@@ -33,6 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--port", type=int, default=8421, help="API port (default 8421)")
     run.add_argument("--api-key", default=None, help="require this X-API-Key for /api routes")
     run.add_argument("--smoke-test", action="store_true", help="verify UI + API and exit")
+    gpu = run.add_mutually_exclusive_group()
+    gpu.add_argument("--gpu", dest="gpu", action="store_const", const=True, default=None, help="force hardware acceleration on for this run")
+    gpu.add_argument("--no-gpu", dest="gpu", action="store_const", const=False, help="software rendering for this run (old or problematic GPUs)")
+    run.add_argument("--performance", choices=["auto", "high", "balanced", "low"], help="save the performance mode (auto adapts to your PC)")
+    run.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
     run.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION} by {PUBLISHER}")
 
     one = p.add_argument_group("one-shot commands")
@@ -221,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from .services.studio import Studio
     studio = Studio(demo=a.demo)
+    if a.performance:
+        studio.update_settings({"performance": a.performance})
     if a.smoke_test:
         from .ui.shell import smoke_test
         try:
@@ -243,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             studio.shutdown()
         return EXIT_OK
     from .ui.shell import Shell
-    return Shell(studio, host=a.host, port=a.port, api_key=a.api_key).run(minimized=a.minimized, browser=a.browser)
+    return Shell(studio, host=a.host, port=a.port, api_key=a.api_key, restarted=a.restarted, gpu=a.gpu).run(minimized=a.minimized, browser=a.browser)
 
 
 if __name__ == "__main__":
