@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "Orbit Display Studio"
 APP_SLUG = "OrbitDisplay"
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 PUBLISHER = "Antor"
 REPO_URL = "https://github.com/ItzmeAntor/orbit-display-studio"
 COPYRIGHT = f"© 2026 {PUBLISHER}"

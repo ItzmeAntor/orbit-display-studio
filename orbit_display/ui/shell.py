@@ -114,7 +114,8 @@ class Shell:
     def restart(self) -> None:
         try:
             flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-            subprocess.Popen(relaunch_command(), close_fds=True, creationflags=flags)
+            from ..elevation import child_environment
+            subprocess.Popen(relaunch_command(), close_fds=True, creationflags=flags, env=child_environment())
         except Exception as exc:
             self.s.log_error("shell", "Restart failed", str(exc))
             self.s.restart_requested.clear()

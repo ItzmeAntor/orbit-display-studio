@@ -36,6 +36,30 @@ def is_admin() -> bool:
         return False
 
 
+# Variables this process set for *itself* that a relaunched copy must not inherit.
+_OWN_ENV = ("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "QTWEBENGINE_CHROMIUM_FLAGS",
+            "WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER", "LIBGL_ALWAYS_SOFTWARE")
+
+
+def child_environment(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for starting a fresh copy of Orbit.
+
+    A PyInstaller one-file exe passes private ``_PYI_*`` variables to its unpacked
+    child. If that child starts ``sys.executable`` again with them, the new copy
+    believes it is a helper of the original launcher, looks for its PID and aborts
+    with "invalid originating onefile parent process (PID not found)" once the old
+    instance has exited. ``PYINSTALLER_RESET_ENVIRONMENT=1`` makes it a clean,
+    independent launch. Engine flags are dropped too so a GPU on/off restart
+    starts from the new setting rather than mixing old and new flags.
+    """
+    env = dict(os.environ if base is None else base)
+    for k in list(env):
+        if k.upper().startswith("_PYI_") or k.upper() in _OWN_ENV:
+            env.pop(k)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def _quote_args(args: list[str]) -> str:
     return subprocess.list2cmdline(args)
 
@@ -49,6 +73,13 @@ def _relaunch_elevated(args: list[str], console: bool = False) -> int:
         if not os.path.exists(exe):
             exe = sys.executable
         params = _quote_args(["-m", "orbit_display", *args])
+    # ShellExecute has no env parameter: the new process inherits ours, so clean it in place
+    # (this process exits right after handing over).
+    clean = child_environment()
+    for k in list(os.environ):
+        if k not in clean:
+            del os.environ[k]
+    os.environ.update(clean)
     shell32 = ctypes.windll.shell32
     shell32.ShellExecuteW.restype = ctypes.c_ssize_t
     return int(shell32.ShellExecuteW(None, "runas", exe, params, os.getcwd(), 1))  # SW_SHOWNORMAL

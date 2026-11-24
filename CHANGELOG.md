@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 — 2026-11-24
+* Fixed: the packaged app could fail to come back after "Restart now" (or the admin relaunch) with "Security validation failure: invalid originating onefile parent process (PID not found)". Relaunched copies now start with a clean environment.
+* Fixed: after a 3D acceleration restart the new window could receive both the old and the new graphics flags; it now uses only the new setting.
+
 ## 1.1.1 — 2026-11-24
 * Fixed: turning Settings switches (Reduce animations, 3D acceleration) on and off quickly could start extra animation loops, making the 3D background spin too fast, stutter and use more CPU.
 * Fixed: a switch could show the wrong position after fast taps or a failed save; switches now save one change at a time and snap back if saving fails.

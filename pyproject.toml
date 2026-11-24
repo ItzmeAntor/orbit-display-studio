@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "orbit-display-studio"
-version = "1.1.1"
+version = "1.1.2"
 description = "Universal monitor control: brightness, color, gaming features, profiles and automation for every brand on Windows, macOS and Linux."
 readme = "README.md"
 license = { text = "MIT" }

@@ -32,7 +32,7 @@ Made by **Antor**.
 
 | Platform | Get it |
 |---|---|
-| Windows 10/11 | `OrbitDisplayStudio-1.1.1-Setup.exe` (installer) or `OrbitDisplayStudio.exe` (portable) from [Releases](https://github.com/ItzmeAntor/orbit-display-studio/releases/latest) |
+| Windows 10/11 | `OrbitDisplayStudio-1.1.2-Setup.exe` (installer) or `OrbitDisplayStudio.exe` (portable) from [Releases](https://github.com/ItzmeAntor/orbit-display-studio/releases/latest) |
 | macOS / Linux | Run from source (below) or build your own app with `python build.py` |
 
 > Orbit runs as **administrator** on Windows because it controls monitor hardware directly. Windows shows a permission prompt when it starts. Choose "Start Orbit when I sign in" in the installer to start it in the tray without a prompt each time.
