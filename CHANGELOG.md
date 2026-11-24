@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.3 — 2026-11-24
+* Fixed: in **Low** performance mode the 3D background stayed frozen even with Animations turned on. Low now animates lightly (24 fps, fewer particles, no blur, ~0.3 ms per frame); only **Reduce animations** shows a still background.
+
 ## 1.1.2 — 2026-11-24
 * Fixed: the packaged app could fail to come back after "Restart now" (or the admin relaunch) with "Security validation failure: invalid originating onefile parent process (PID not found)". Relaunched copies now start with a clean environment.
 * Fixed: after a 3D acceleration restart the new window could receive both the old and the new graphics flags; it now uses only the new setting.

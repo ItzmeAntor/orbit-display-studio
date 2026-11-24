@@ -961,7 +961,7 @@ const TIER_INFO = {
   auto: ["Auto", "Picks the best mode for this PC and steps down by itself if it starts to stutter."],
   high: ["High", "Full 3D scene at your display's refresh rate, live blur and animated cards."],
   balanced: ["Balanced", "Lighter scene capped at 30 fps, lower-resolution canvas, no animated card blur."],
-  low: ["Low", "Still background with no animation loop and no blur. Lowest CPU, GPU and battery use."],
+  low: ["Low", "Light animation at 24 fps with fewer particles and no blur. Lowest CPU, GPU and battery use. For a still background, turn on Reduce animations."],
 };
 
 const advanced = {

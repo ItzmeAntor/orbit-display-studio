@@ -86,7 +86,7 @@ export class Scene {
     const presets = {
       high: { max: 1, min: 0.35, dpr: 1.75, cap: 0 },
       balanced: { max: 0.55, min: 0.3, dpr: 1, cap: 30 },
-      low: { max: 0.32, min: 0.32, dpr: 1, cap: 30 },
+      low: { max: 0.32, min: 0.32, dpr: 1, cap: 24 },
     };
     const p = presets[tier] || presets.high;
     this.maxQuality = p.max;
