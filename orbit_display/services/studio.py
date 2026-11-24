@@ -7,6 +7,7 @@ import concurrent.futures
 import json
 import logging
 import logging.handlers
+import sys
 import threading
 import time
 import uuid
@@ -46,7 +47,9 @@ class Studio:
         self.profiles = ProfileStore(sub("profiles", self.home))
         self.settings = Settings(self.home / "settings.json")
         self.restart_requested = threading.Event()
-        self.runtime: dict[str, Any] = {"shell": "headless", "gpu_flags": "", "restart_supported": False}
+        from ..elevation import is_admin
+        self.runtime: dict[str, Any] = {"shell": "headless", "gpu_flags": "", "restart_supported": False, "admin": is_admin(),
+                                        "admin_required": sys.platform == "win32"}
 
         self.logs_dir = sub("logs", self.home)
         self.log_path = self.logs_dir / "orbit-display.log"
@@ -119,7 +122,7 @@ class Studio:
 
     def about(self) -> dict[str, Any]:
         return {"app": APP_NAME, "version": VERSION, "publisher": PUBLISHER, "copyright": COPYRIGHT, "homepage": REPO_URL, "demo": self.demo, "home": str(self.home), "platform": self.platform.describe(),
-                "vendor_packs": len(self.vendors.packs), "vendor_pack_errors": list(self.vendors.load_errors)}
+                "admin": self.runtime.get("admin"), "vendor_packs": len(self.vendors.packs), "vendor_pack_errors": list(self.vendors.load_errors)}
 
     # =================================================================== monitors
     def _describe(self, device_name: str, code: int) -> VCPDefinition:

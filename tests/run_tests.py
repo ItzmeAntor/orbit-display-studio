@@ -84,6 +84,11 @@ class MonkeyPatch:
         self._undo.append((obj, name, getattr(obj, name)))
         setattr(obj, name, value)
 
+    def setenv(self, name, value):
+        import os
+        self._env.append((name, os.environ.get(name)))
+        os.environ[name] = value
+
     def delenv(self, name, raising=True):
         import os
         if name not in os.environ:
@@ -97,7 +102,10 @@ class MonkeyPatch:
         for obj, name, old in reversed(self._undo):
             setattr(obj, name, old)
         for name, old in reversed(self._env):
-            os.environ[name] = old
+            if old is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = old
 
 
 class CapSys:

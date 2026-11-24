@@ -121,7 +121,8 @@ def main() -> int:
             "--paths", str(ROOT),
         ]
         if sys.platform == "win32":
-            args += ["--icon", str(icon), "--version-file", str(work / "version.txt"), "--collect-all", "webview", "--collect-all", "clr_loader", "--collect-all", "pythonnet"]
+            # requireAdministrator manifest: Windows asks for admin (UAC) before Orbit starts.
+            args += ["--uac-admin", "--icon", str(icon), "--version-file", str(work / "version.txt"), "--collect-all", "webview", "--collect-all", "clr_loader", "--collect-all", "pythonnet"]
         elif sys.platform == "darwin":
             args += ["--icon", str(work / "orbit.png"), "--osx-bundle-identifier", "studio.orbit.display"]
         print(" ".join(args))

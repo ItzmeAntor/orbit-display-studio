@@ -25,15 +25,14 @@ OutputBaseFilename=OrbitDisplayStudio-{#AppVersion}-Setup
 OutputDir={#SrcDir}
 Compression=lzma2
 SolidCompression=yes
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 WizardStyle=modern
 UninstallDisplayIcon={app}\OrbitDisplayStudio.exe
 LicenseFile=..\..\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "autostart"; Description: "Start Orbit in the tray when I sign in"; Flags: unchecked
+Name: "autostart"; Description: "Start Orbit in the tray when I sign in (no admin prompt each time)"; Flags: unchecked
 
 [Files]
 Source: "{#SrcDir}\OrbitDisplayStudio.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -41,7 +40,11 @@ Source: "{#SrcDir}\OrbitDisplayStudio.exe"; DestDir: "{app}"; Flags: ignoreversi
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\OrbitDisplayStudio.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\OrbitDisplayStudio.exe"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\OrbitDisplayStudio.exe"; Parameters: "--minimized"; Tasks: autostart
 
 [Run]
+; Orbit needs admin rights; a scheduled task with highest privileges starts it at sign-in without a UAC prompt.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /RL HIGHEST /SC ONLOGON /DELAY 0000:15 /TN ""Orbit Display Studio"" /TR ""\""{app}\OrbitDisplayStudio.exe\"" --minimized"""; Flags: runhidden; Tasks: autostart
 Filename: "{app}\OrbitDisplayStudio.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Orbit Display Studio"""; Flags: runhidden; RunOnceId: "RemoveOrbitTask"

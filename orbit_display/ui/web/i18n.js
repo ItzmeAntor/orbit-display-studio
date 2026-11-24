@@ -10,6 +10,7 @@ const RTL = new Set(["ar"]);
 
 const T = {
   es: {
+    accel3d: "Aceleración 3D", reduceAnim: "Reducir animaciones", advanced: "Configuración avanzada", personalize: "Personalizar", security: "Permisos", adminTitle: "Acceso de administrador", restartToApply: "Reinicia Orbit para aplicar este cambio.", 
     performance: "Rendimiento", tier_auto: "Automático", tier_high: "Alto", tier_balanced: "Equilibrado", tier_low: "Bajo", animations: "Animaciones", anim_system: "Según el sistema", anim_on: "Activadas", anim_off: "Desactivadas", fpsLimit: "Límite de FPS", fps_display: "Según pantalla", hwAccel: "Aceleración por hardware", useGpu: "Usar la tarjeta gráfica (GPU)", restartNow: "Reiniciar ahora", restartNeeded: "Reinicio necesario", runningNow: "Funcionando ahora", 
     heroLabel: "Brillo de la pantalla", snapshot: "Resumen de pantalla", recommendations: "Recomendaciones", pictureColor: "Imagen y color",
     gamingMotion: "Juegos y movimiento", profilesAuto: "Perfiles y automatización", keepChanges: "¿Mantener estos cambios?", revertingSoon: "Orbit revierte automáticamente al terminar el tiempo.",
@@ -26,6 +27,7 @@ const T = {
     lvl_Off: "No", lvl_On: "Sí", lvl_Normal: "Normal", lvl_Low: "Bajo", lvl_Medium: "Medio", lvl_High: "Alto", lvl_Max: "Máx.", saveCurrent: "Guardar estilo actual", thisDisplay: "Esta pantalla", allDisplays: "Todas las pantallas",
   },
   de: {
+    accel3d: "3D-Beschleunigung", reduceAnim: "Animationen reduzieren", advanced: "Erweiterte Einstellungen", personalize: "Personalisieren", security: "Berechtigungen", adminTitle: "Administratorzugriff", restartToApply: "Starte Orbit neu, um die Änderung zu übernehmen.", 
     performance: "Leistung", tier_auto: "Automatisch", tier_high: "Hoch", tier_balanced: "Ausgewogen", tier_low: "Niedrig", animations: "Animationen", anim_system: "Wie System", anim_on: "An", anim_off: "Aus", fpsLimit: "FPS-Limit", fps_display: "Wie Display", hwAccel: "Hardwarebeschleunigung", useGpu: "Grafikkarte (GPU) verwenden", restartNow: "Jetzt neu starten", restartNeeded: "Neustart erforderlich", runningNow: "Aktuell", 
     heroLabel: "Bildschirm­helligkeit", snapshot: "Display-Übersicht", recommendations: "Empfehlungen", pictureColor: "Bild & Farbe", gamingMotion: "Gaming & Bewegung", profilesAuto: "Profile & Automatik",
     keepChanges: "Diese Änderungen behalten?", revertingSoon: "Orbit setzt automatisch zurück, wenn der Timer abläuft.", revert: "Zurücksetzen", keep: "Behalten", controls: "Regler", looks: "Looks",
@@ -40,6 +42,7 @@ const T = {
     ctl_volume: "Lautstärke", lvl_Off: "Aus", lvl_On: "An", lvl_Low: "Niedrig", lvl_Medium: "Mittel", lvl_High: "Hoch", lvl_Max: "Max", saveCurrent: "Aktuellen Look speichern", thisDisplay: "Dieses Display", allDisplays: "Alle Displays",
   },
   fr: {
+    accel3d: "Accélération 3D", reduceAnim: "Réduire les animations", advanced: "Paramètres avancés", personalize: "Personnaliser", security: "Autorisations", adminTitle: "Accès administrateur", restartToApply: "Redémarrez Orbit pour appliquer ce changement.", 
     performance: "Performances", tier_auto: "Auto", tier_high: "Élevé", tier_balanced: "Équilibré", tier_low: "Faible", animations: "Animations", anim_system: "Comme le système", anim_on: "Activées", anim_off: "Désactivées", fpsLimit: "Limite d’images/s", fps_display: "Comme l’écran", hwAccel: "Accélération matérielle", useGpu: "Utiliser la carte graphique (GPU)", restartNow: "Redémarrer", restartNeeded: "Redémarrage requis", runningNow: "En ce moment", 
     heroLabel: "Luminosité de l’écran", snapshot: "Aperçu de l’écran", recommendations: "Recommandations", pictureColor: "Image et couleur", gamingMotion: "Jeu et mouvement", profilesAuto: "Profils et automatisation",
     keepChanges: "Conserver ces changements ?", revertingSoon: "Orbit annule automatiquement à la fin du minuteur.", revert: "Annuler", keep: "Conserver", controls: "réglages", looks: "styles", on: "Activé", off: "Désactivé",
@@ -77,6 +80,7 @@ const T = {
     ctl_brightness: "Parlaklık", ctl_contrast: "Kontrast", ctl_low_blue_light: "Mavi ışık filtresi",
   },
   zh: {
+    accel3d: "3D 加速", reduceAnim: "减少动画", advanced: "高级设置", personalize: "个性化", security: "权限", adminTitle: "管理员权限", restartToApply: "重启 Orbit 以应用此更改。", 
     performance: "性能", tier_auto: "自动", tier_high: "高", tier_balanced: "均衡", tier_low: "低", animations: "动画", anim_system: "跟随系统", anim_on: "开", anim_off: "关", fpsLimit: "帧率上限", fps_display: "跟随显示器", hwAccel: "硬件加速", useGpu: "使用显卡 (GPU)", restartNow: "立即重启", restartNeeded: "需要重启", runningNow: "当前运行", 
     heroLabel: "显示器亮度", snapshot: "显示器概览", recommendations: "建议", pictureColor: "画面与色彩", gamingMotion: "游戏与动态", profilesAuto: "配置与自动化",
     keepChanges: "保留这些显示更改？", revertingSoon: "计时结束后 Orbit 会自动还原。", revert: "还原", keep: "保留", controls: "项控制", looks: "个配置", on: "开", off: "关",
@@ -104,6 +108,7 @@ const T = {
     ctl_brightness: "밝기", ctl_contrast: "명암", ctl_low_blue_light: "블루라이트 감소",
   },
   hi: {
+    accel3d: "3D एक्सेलेरेशन", reduceAnim: "एनिमेशन कम करें", advanced: "एडवांस्ड सेटिंग्स", personalize: "पर्सनलाइज़", security: "अनुमतियाँ", adminTitle: "एडमिनिस्ट्रेटर एक्सेस", 
     performance: "परफ़ॉर्मेंस", tier_auto: "ऑटो", tier_high: "हाई", tier_balanced: "बैलेंस्ड", tier_low: "लो", animations: "एनिमेशन", anim_system: "सिस्टम के अनुसार", anim_on: "चालू", anim_off: "बंद", hwAccel: "हार्डवेयर एक्सेलेरेशन", useGpu: "ग्राफ़िक्स कार्ड (GPU) इस्तेमाल करें", restartNow: "अभी रीस्टार्ट करें", 
     heroLabel: "डिस्प्ले ब्राइटनेस", snapshot: "डिस्प्ले सारांश", recommendations: "सुझाव", pictureColor: "पिक्चर और रंग", gamingMotion: "गेमिंग और मोशन", profilesAuto: "प्रोफ़ाइल और ऑटोमेशन",
     keepChanges: "क्या ये बदलाव रखें?", revertingSoon: "टाइमर खत्म होने पर Orbit अपने-आप पहले जैसा कर देगा।", revert: "वापस करें", keep: "रखें", on: "चालू", off: "बंद", softwareColor: "सॉफ़्टवेयर रंग",
@@ -112,6 +117,7 @@ const T = {
     settings: "सेटिंग्स", language: "भाषा", tools: "टूल्स", ctl_brightness: "ब्राइटनेस", ctl_contrast: "कॉन्ट्रास्ट", ctl_low_blue_light: "लो ब्लू लाइट", ctl_input: "इनपुट", ctl_volume: "वॉल्यूम",
   },
   bn: {
+    accel3d: "3D অ্যাক্সেলারেশন", accel3dDesc: "গ্লোয়িং 3D ইফেক্টের জন্য গ্রাফিক্স কার্ড ব্যবহার করে। পুরোনো পিসিতে বা উইন্ডো ঝিলমিল করলে বন্ধ করুন।", reduceAnim: "অ্যানিমেশন কমান", reduceAnimDesc: "চলমান ইফেক্ট বন্ধ করে স্থির ব্যাকগ্রাউন্ড দেখায়। চোখ ও ব্যাটারির জন্য আরামদায়ক।", advanced: "অ্যাডভান্সড সেটিংস", advancedSub: "পারফরম্যান্স মোড, ফ্রেম রেট, লাইভ তথ্য, ডায়াগনস্টিক", personalize: "নিজের মতো সাজান", appearance: "ডিসপ্লে ও মোশন", security: "অনুমতি", adminTitle: "অ্যাডমিনিস্ট্রেটর অ্যাক্সেস", adminOn: "অ্যাডমিনিস্ট্রেটর হিসেবে চলছে — হার্ডওয়্যারের পূর্ণ নিয়ন্ত্রণ আছে।", restartToApply: "পরিবর্তনটি চালু করতে Orbit রিস্টার্ট করুন।", settingsLead: "Orbit-কে নিজের মতো করে নিন। এখানের সব সেটিং নিরাপদে বদলানো যায়।", resetDefaults: "ডিফল্টে ফেরান", yes: "হ্যাঁ", no: "না", 
     performance: "পারফরম্যান্স", tier_auto: "অটো", tier_high: "হাই", tier_balanced: "ব্যালান্সড", tier_low: "লো", animations: "অ্যানিমেশন", anim_system: "সিস্টেম অনুযায়ী", anim_on: "চালু", anim_off: "বন্ধ", fpsLimit: "ফ্রেম রেট সীমা", fps_display: "ডিসপ্লে অনুযায়ী", hwAccel: "হার্ডওয়্যার অ্যাক্সেলারেশন", useGpu: "গ্রাফিক্স কার্ড (GPU) ব্যবহার করুন", restartNow: "এখনই রিস্টার্ট করুন", restartNeeded: "রিস্টার্ট দরকার", runningNow: "এখন চলছে", perfDown: "এই পিসিতে মসৃণ রাখতে {tier} মোডে বদলানো হয়েছে।", 
     heroLabel: "ডিসপ্লে উজ্জ্বলতা", snapshot: "ডিসপ্লে সারসংক্ষেপ", recommendations: "পরামর্শ", pictureColor: "ছবি ও রং", gamingMotion: "গেমিং ও মোশন", profilesAuto: "প্রোফাইল ও অটোমেশন",
     keepChanges: "এই পরিবর্তনগুলো রাখবেন?", revertingSoon: "টাইমার শেষ হলে Orbit নিজে থেকেই আগের অবস্থায় ফিরিয়ে দেবে।", revert: "ফিরিয়ে নিন", keep: "রাখুন", controls: "নিয়ন্ত্রণ", looks: "প্রোফাইল",

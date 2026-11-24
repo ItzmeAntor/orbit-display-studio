@@ -4,6 +4,7 @@ import tempfile
 import pytest
 
 os.environ.setdefault("ORBIT_DISPLAY_HOME", tempfile.mkdtemp(prefix="orbit-tests-"))
+os.environ["ORBIT_NO_ELEVATE"] = "1"  # tests never trigger UAC
 
 
 @pytest.fixture()

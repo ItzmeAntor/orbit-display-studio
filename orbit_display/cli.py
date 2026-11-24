@@ -220,9 +220,17 @@ ONESHOT = ("list_monitors", "list_profiles", "list_vendors", "brightness", "appl
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
     a = build_parser().parse_args(argv)
+    from .elevation import ensure_admin
     if any(getattr(a, k) not in (None, False) for k in ONESHOT):
+        # Commands forwarded to a running (already elevated) Orbit need no second UAC prompt.
+        remote = None if (a.no_remote or a.demo) else find_remote(a.host, a.port, a.api_key)
+        if remote is None and not ensure_admin(raw, console=True):
+            return EXIT_OK
         return run_oneshot(a)
+    if not ensure_admin(raw, console=a.api_only or a.smoke_test):
+        return EXIT_OK  # an elevated copy has taken over (or the user cancelled)
 
     from .services.studio import Studio
     studio = Studio(demo=a.demo)

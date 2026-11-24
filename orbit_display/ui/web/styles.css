@@ -421,7 +421,7 @@ canvas.spark { height: 90px; }
   .app > * { min-width: 0; }
   .top { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); row-gap: 8px; }
   .top-mid { display: contents; }
-  .help-btn { grid-column: 2; grid-row: 1; align-self: center; }
+  .top-actions { grid-column: 2; grid-row: 1; align-self: center; }
   .status { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
   .card h3 { max-width: none; }
   .popover { position: fixed; }
@@ -451,6 +451,28 @@ canvas.spark { height: 90px; }
 @media (max-height: 560px) { .sheet, .sheet.wide { max-height: 96vh; } }
 .scroll { overflow: auto; -webkit-overflow-scrolling: touch; }
 table.vcp { min-width: 520px; }
+/* ------------------------------------------------------------------ settings menu */
+.top-actions { display: flex; gap: 10px; align-items: center; }
+.help-btn.gear svg { width: 16px; height: 16px; }
+.help-btn.gear:hover svg { transform: rotate(60deg); transition: transform .4s var(--ease); }
+.settings-group { background: #fff; border: 1px solid var(--sheet-line); border-radius: 20px; overflow: hidden; }
+.setting { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; }
+.setting + .setting, .restart-banner + .setting { border-top: 1px solid var(--sheet-soft); }
+.setting .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--sheet-soft); color: #3a3437; }
+.setting .ic svg { width: 20px; height: 20px; }
+.setting-text b { display: block; font-size: 14.5px; font-weight: 620; }
+.setting-text small { display: block; color: var(--sheet-muted); font-size: 12.5px; line-height: 1.4; margin-top: 2px; }
+select.compact { width: auto; min-width: 150px; padding: 8px 10px; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #ddd; transition: transform .2s var(--spring); }
+.swatch[aria-pressed=true] { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--sheet-ink); transform: scale(1.08); }
+.restart-banner:empty { display: none; }
+.restart-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 16px 14px; padding: 10px 12px 10px 14px; border-radius: 14px; background: #fff3e8; color: #7a3306; font-size: 13px; font-weight: 600; }
+@media (max-width: 520px) {
+  .setting { grid-template-columns: 40px minmax(0, 1fr); }
+  .setting > :last-child:not(.setting-text) { grid-column: 2; justify-self: start; }
+}
+
 /* ------------------------------------------------------------------ performance tiers */
 /* Balanced: keep the look, drop the most expensive moving effects. */
 [data-perf="balanced"] .card.warm::before, [data-perf="balanced"] .card.cool::before { animation: none; }

@@ -842,96 +842,165 @@ const logs = {
   },
 };
 
+// ------------------------------------------------------------------ settings (basic + advanced)
+async function loadSettings() {
+  return get("/api/v1/settings");
+}
+
+async function saveSettings(patch) {
+  const st = await post("/api/v1/settings", patch);
+  localStorage.setItem("orbit.settings", JSON.stringify(st));
+  (await import("./perf.js")).updatePerf(patch);
+  return st;
+}
+
+/** One friendly settings row: icon · title + description · control on the right. */
+function settingRow(icon, title, desc, control, extra) {
+  return h("div.setting", h("span.ic", svg(icon)), h("div.setting-text", h("b", title), desc ? h("small", desc) : null, extra || null), control || null);
+}
+
+function restartBanner(st, ctx) {
+  const box = h("div.restart-banner");
+  const paint = (s) => {
+    box.replaceChildren();
+    if (!s.restart_required) return;
+    if (s.runtime?.restart_supported) {
+      box.append(h("span", t("restartToApply", "Restart Orbit to apply this change.")),
+        h("button.btn", { onclick: async () => { await post("/api/v1/app/restart"); toast(t("restarting", "Restarting Orbit…"), "ok"); } }, t("restartNow", "Restart now")));
+    } else {
+      box.append(h("span", t("reopenToApply", "Close and reopen Orbit to apply this change.")));
+    }
+  };
+  paint(st);
+  return { box, paint };
+}
+
 const settings = {
   title: "Settings",
   async render(ctx, host) {
-    const lang = h("select", { "aria-label": t("language", "Language") }, Object.entries(LANGS).map(([k, v]) => h("option", { value: k, selected: k === currentLang() }, v)));
+    const { perf } = await import("./perf.js");
+    let st = await loadSettings();
+    const rt = st.runtime || {};
+    const native = !!rt.restart_supported;
+    host.append(h("p.lead", t("settingsLead", "Make Orbit look and run the way you like. Everything here is safe to change.")));
+
+    // 3D acceleration
+    const banner = restartBanner(st, ctx);
+    const gpuSwitch = sw(st.hardware_acceleration, async (v) => {
+      st = await saveSettings({ hardware_acceleration: v });
+      banner.paint(st);
+    }, t("accel3d", "3D acceleration"), !native);
+    // Reduce animations
+    const reduced = perf.motionReduced;
+    const motionSwitch = sw(reduced, async (v) => {
+      st = await saveSettings({ animations: v ? "off" : "on" });
+      toast(v ? t("animsOff", "Animations reduced") : t("animsOn", "Animations on"), "ok");
+    }, t("reduceAnim", "Reduce animations"));
+
+    const group1 = h("div.settings-group",
+      settingRow("layers", t("accel3d", "3D acceleration"),
+        native ? t("accel3dDesc", "Uses your graphics card for the glowing 3D effects. Turn off on older PCs or if the window flickers.")
+          : t("hwBrowser", "In a web browser, hardware acceleration is controlled by the browser's own settings."),
+        gpuSwitch),
+      banner.box,
+      settingRow("motion", t("reduceAnim", "Reduce animations"),
+        t("reduceAnimDesc", "Stops moving effects and shows a still background. Easier on the eyes and the battery."), motionSwitch));
+    host.append(section(t("appearance", "Display & motion"), group1));
+
+    // Language & accent
+    const lang = h("select.compact", { "aria-label": t("language", "Language") }, Object.entries(LANGS).map(([k, v]) => h("option", { value: k, selected: k === currentLang() }, v)));
     lang.addEventListener("change", () => { localStorage.setItem("orbit.lang", lang.value); setLang(lang.value); applyStaticStrings(); ctx.refreshAll(); ctx.rerender(); });
-    host.append(section(t("language", "Language"), lang));
+    const current = localStorage.getItem("orbit.accent") || "#ff7a1a";
     const accents = ["#ff7a1a", "#f43f5e", "#a855f7", "#22d3ee", "#22c55e", "#eab308"];
-    host.append(section(t("accent", "Accent"), h("div.btns", accents.map((c) => h("button", { "aria-label": c, style: { width: "36px", height: "36px", borderRadius: "50%", background: c, boxShadow: "0 0 0 3px #fff, 0 0 0 4px #ddd" },
-      onclick: async () => (await import("./app.js")).applyAccent(c) })))));
-    await performanceSection(ctx, host);
+    const swatches = h("div.swatches", accents.map((c) => {
+      const b = h("button.swatch", { "aria-label": c, "aria-pressed": String(c === current), style: { background: c } });
+      b.addEventListener("click", async () => {
+        (await import("./app.js")).applyAccent(c);
+        for (const x of swatches.children) x.setAttribute("aria-pressed", String(x === b));
+      });
+      return b;
+    }));
+    host.append(section(t("personalize", "Personalize"), h("div.settings-group",
+      settingRow("globe", t("language", "Language"), null, lang),
+      settingRow("palette", t("accent", "Accent color"), null, swatches))));
+
+    // Admin status
+    const adminOk = rt.admin;
+    host.append(section(t("security", "Permissions"), h("div.settings-group",
+      settingRow(adminOk ? "check" : "info", t("adminTitle", "Administrator access"),
+        adminOk ? t("adminOn", "Running as administrator — full hardware control is available.")
+          : rt.admin_required ? t("adminOff", "Not running as administrator. Reopen Orbit and click Yes in the Windows prompt.")
+            : t("adminNA", "Not needed on this system: hardware access is granted by your OS permissions."),
+        h("span.badge." + (adminOk ? "ok" : rt.admin_required ? "warn" : ""), adminOk ? t("yes", "Yes") : t("no", "No"))))));
+
+    // Advanced
+    host.append(h("div.list", { style: { marginTop: "18px" } },
+      row("gear", t("advanced", "Advanced settings"), t("advancedSub", "Performance mode, frame rate, live stats, diagnostics"), () => ctx.push("advanced"))));
   },
 };
 
 const TIER_INFO = {
   auto: ["Auto", "Picks the best mode for this PC and steps down by itself if it starts to stutter."],
-  high: ["High", "Full particle scene at your display's refresh rate, live blur and animated cards."],
-  balanced: ["Balanced", "Lighter scene capped at 30 fps, lower resolution canvas, no animated card blur."],
-  low: ["Low", "Still background with no animation loop, no blur effects. Lowest CPU, GPU and battery use."],
+  high: ["High", "Full 3D scene at your display's refresh rate, live blur and animated cards."],
+  balanced: ["Balanced", "Lighter scene capped at 30 fps, lower-resolution canvas, no animated card blur."],
+  low: ["Low", "Still background with no animation loop and no blur. Lowest CPU, GPU and battery use."],
 };
 
-async function performanceSection(ctx, host) {
-  const { perf, updatePerf } = await import("./perf.js");
-  let st = await get("/api/v1/settings");
-  const save = async (patch) => {
-    st = await post("/api/v1/settings", patch);
-    localStorage.setItem("orbit.settings", JSON.stringify(st));
-    updatePerf(patch);
+const advanced = {
+  title: "Advanced settings",
+  async render(ctx, host) {
+    const { perf } = await import("./perf.js");
+    let st = await loadSettings();
+    const rt = st.runtime || {};
+    const save = async (patch) => { st = await saveSettings(patch); paintStatus(); };
+
+    const modes = ["auto", "high", "balanced", "low"];
+    const modeNote = h("div.note");
+    const paintNote = () => { modeNote.textContent = t("tierDesc_" + st.performance, TIER_INFO[st.performance][1]); };
+    paintNote();
+    host.append(section(t("performance", "Performance mode"),
+      segmented(modes.map((m) => t("tier_" + m, TIER_INFO[m][0])), modes.indexOf(st.performance), (i) => save({ performance: modes[i] }).then(paintNote)),
+      modeNote));
+
+    const live = h("div.boxed");
+    host.append(live);
+    const paintStatus = () => {
+      const hw = perf.hw || {};
+      const s = ctx.scene.stats();
+      live.replaceChildren(
+        h("div.stat-head", h("b", t("runningNow", "Running now")), h("span.badge." + (perf.tier === "high" ? "ok" : perf.tier === "balanced" ? "warn" : ""), t("tier_" + perf.tier, TIER_INFO[perf.tier][0]))),
+        kv([
+          [t("animation", "Animation"), s.static ? t("stillImage", "Still image (no animation loop)") : `${Math.round(s.fps) || "…"} fps${s.target !== 60 ? ` · ${t("cap", "cap")} ${s.target}` : ""}`],
+          [t("frameCost", "Frame cost"), s.static ? "—" : `${s.cost.toFixed(2)} ms · ${s.particles} ${t("particles", "particles")}`],
+          [t("renderer", "Renderer"), `${s.renderer === "webgl" ? "WebGL" : "Canvas 2D"} · ${hw.software ? t("softwareCpu", "software (CPU)") : "GPU"} · ${hw.renderer || "?"}`],
+          [t("engine", "Engine"), rt.gpu_flags || "—"],
+          [t("thisPc", "This PC"), `${hw.cores || "?"} ${t("cores", "CPU cores")}${hw.memory ? ` · ${hw.memory}+ GB` : ""}${hw.battery ? ` · ${t("battery", "battery")} ${Math.round(hw.battery.level * 100)}%${hw.battery.charging ? " (charging)" : ""}` : ""}`],
+          [t("autoPick", "Auto would pick"), `${t("tier_" + (hw.tier || "high"), TIER_INFO[hw.tier || "high"][0])} — ${perf.autoReason || hw.reason || ""}`],
+        ]));
+    };
     paintStatus();
-  };
+    const timer = setInterval(() => (live.isConnected ? paintStatus() : clearInterval(timer)), 1000);
 
-  // Mode
-  const modes = ["auto", "high", "balanced", "low"];
-  const modeNote = h("div.note");
-  const paintNote = () => { modeNote.textContent = t("tierDesc_" + st.performance, TIER_INFO[st.performance][1]); };
-  paintNote();
-  host.append(section(t("performance", "Performance"),
-    segmented(modes.map((m) => t("tier_" + m, TIER_INFO[m][0])), modes.indexOf(st.performance), (i) => { save({ performance: modes[i] }).then(paintNote); }),
-    modeNote));
+    const anim = ["system", "on", "off"];
+    host.append(section(t("animations", "Animations"),
+      segmented([t("anim_system", "Follow system"), t("anim_on", "On"), t("anim_off", "Off")], anim.indexOf(st.animations), (i) => save({ animations: anim[i] }))));
 
-  // Live status
-  const live = h("div.boxed");
-  host.append(live);
-  const paintStatus = () => {
-    const hw = perf.hw || {};
-    const stats = ctx.scene.stats();
-    live.replaceChildren(
-      h("div.stat-head", h("b", t("runningNow", "Running now")), h("span.badge." + (perf.tier === "high" ? "ok" : perf.tier === "balanced" ? "warn" : ""), t("tier_" + perf.tier, TIER_INFO[perf.tier][0]))),
-      kv([
-        [t("animation", "Animation"), stats.static ? t("stillImage", "Still image (no animation loop)") : `${Math.round(stats.fps) || "…"} fps${stats.target && st.fps_limit ? ` · ${t("cap", "cap")} ${stats.target}` : stats.target !== 60 ? ` · ${t("cap", "cap")} ${stats.target}` : ""}`],
-        [t("frameCost", "Frame cost"), stats.static ? "—" : `${stats.cost.toFixed(1)} ms · ${t("detail", "detail")} ${Math.round(stats.quality * 100)}%`],
-        [t("renderer", "Renderer"), `${hw.software ? t("softwareCpu", "Software (CPU)") : "GPU"} · ${hw.renderer || "?"}`],
-        [t("thisPc", "This PC"), `${hw.cores || "?"} ${t("cores", "CPU cores")}${hw.memory ? ` · ${hw.memory}+ GB` : ""}${hw.battery ? ` · ${t("battery", "battery")} ${Math.round(hw.battery.level * 100)}%${hw.battery.charging ? " ⚡" : ""}` : ""}`],
-        [t("autoPick", "Auto would pick"), `${t("tier_" + hw.tier, TIER_INFO[hw.tier || "high"][0])} — ${perf.autoReason || hw.reason || ""}`],
-      ]));
-  };
-  paintStatus();
-  const timer = setInterval(() => (live.isConnected ? paintStatus() : clearInterval(timer)), 1000);
+    const fps = [0, 60, 30];
+    host.append(section(t("fpsLimit", "Frame-rate limit"),
+      segmented([t("fps_display", "Match display"), "60 fps", "30 fps"], fps.indexOf(Number(st.fps_limit)), (i) => save({ fps_limit: fps[i] })),
+      h("div.note", t("fpsNote", "Lower limits save power on laptops and keep fans quiet."))));
 
-  // Animations
-  const anim = ["system", "on", "off"];
-  host.append(section(t("animations", "Animations"),
-    segmented([t("anim_system", "Follow system"), t("anim_on", "On"), t("anim_off", "Off")], anim.indexOf(st.animations), (i) => save({ animations: anim[i] })),
-    h("div.note", t("animNote", "Off stops every motion effect and turns the background into a still image."))));
+    host.append(section(t("tools", "Tools"), h("div.list",
+      row("list", t("logs", "Diagnostics"), t("logsSub", "Error log and export bundle"), () => ctx.push("logs")),
+      row("code", t("apiServer", "REST API"), t("apiServerSub", "Local API, docs and request log"), () => ctx.push("server")))));
 
-  // FPS limit
-  const fps = [0, 60, 30];
-  host.append(section(t("fpsLimit", "Frame-rate limit"),
-    segmented([t("fps_display", "Match display"), "60 fps", "30 fps"], fps.indexOf(Number(st.fps_limit)), (i) => save({ fps_limit: fps[i] })),
-    h("div.note", t("fpsNote", "Lower limits save power on laptops and keep fans quiet."))));
-
-  // Hardware acceleration
-  const rt = st.runtime || {};
-  const native = !!rt.restart_supported;
-  const restartRow = h("div.btns");
-  const paintRestart = () => {
-    restartRow.replaceChildren();
-    if (st.restart_required && native) {
-      restartRow.append(h("span.badge.warn", t("restartNeeded", "Restart needed to apply")),
-        h("button.btn", { onclick: async () => { await post("/api/v1/app/restart"); toast(t("restarting", "Restarting Orbit…"), "ok"); } }, t("restartNow", "Restart now")));
-    }
-  };
-  host.append(section(t("hwAccel", "Hardware acceleration"),
-    h("div.ctl", h("div.ctl-top", h("label", t("useGpu", "Use the graphics card (GPU)")),
-      sw(st.hardware_acceleration, async (v) => { await save({ hardware_acceleration: v }); paintRestart(); }, t("useGpu", "Use the GPU"), !native)),
-      h("div.note", native
-        ? `${t("hwNote", "Turn off if the window flickers, shows black areas or your GPU driver is old. Uses the CPU instead.")} ${t("engineNow", "Engine now")}: ${rt.gpu_flags || "—"}.`
-        : t("hwBrowser", "In a web browser, hardware acceleration is controlled by the browser's own settings."))),
-    restartRow));
-  paintRestart();
-}
+    host.append(h("div.btns", h("button.btn.ghost", { onclick: async () => {
+      st = await saveSettings({ performance: "auto", animations: "system", fps_limit: 0, hardware_acceleration: true });
+      toast(t("defaultsRestored", "Settings restored to defaults"), "ok");
+      ctx.rerender();
+    } }, t("resetDefaults", "Reset to defaults"))));
+  },
+};
 
 const about = {
   title: "About & shortcuts",
@@ -953,5 +1022,5 @@ export const PAGES = {
   picture, softColor, comfort, hdr, gpuColor, health,
   gaming, motionLab, modes, crosshair, inputAudio, osdPower,
   profiles, saveProfile, importProfile, schedule, appRules, hotkeys, integrations,
-  studio, vcpLab, vendors, vendorDetail, vendorEditor, gpu, server, logs, settings, about,
+  studio, vcpLab, vendors, vendorDetail, vendorEditor, gpu, server, logs, settings, advanced, about,
 };

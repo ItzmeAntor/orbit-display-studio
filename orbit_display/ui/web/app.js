@@ -368,6 +368,10 @@ $("#monitorBtn").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => { if (!pop$.contains(e.target)) pop$.hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") pop$.hidden = true; });
 $("#helpBtn").addEventListener("click", () => openSheet("studio"));
+$("#settingsBtn").addEventListener("click", () => openSheet("settings"));
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === ",") { e.preventDefault(); openSheet("settings"); } // Ctrl+, opens Settings
+});
 
 // ------------------------------------------------------------------ safety banner (keep / revert)
 let safetyTimer = null;

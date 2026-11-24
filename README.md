@@ -36,6 +36,8 @@ Made by **Antor**.
 | Windows 10/11 | `OrbitDisplayStudio-1.0.0-Setup.exe` (installer) or `OrbitDisplayStudio.exe` (portable) from [Releases](https://github.com/ItzmeAntor/orbit-display-studio/releases/latest) |
 | macOS / Linux | Run from source (below) or build your own app with `python build.py` |
 
+> Orbit runs as **administrator** on Windows because it controls monitor hardware directly. Windows shows a permission prompt when it starts. Choose "Start Orbit when I sign in" in the installer to start it in the tray without a prompt each time.
+>
 > Windows SmartScreen may warn about a new, unsigned app. Choose **More info → Run anyway**. Every release lists SHA-256 checksums so you can verify the download.
 
 ## Screenshots
@@ -93,7 +95,8 @@ Prebuilt apps: `python build.py` produces `OrbitDisplayStudio.exe` (Windows), `O
 | **Gaming & Motion** | Overdrive, Adaptive-Sync, shadow boost, low latency…, motion lab (pursuit, ghosting, frame pacing, VRR flicker, dead pixels, banding), resolution/refresh with safety timer, crosshair, input/KVM, OSD and power. |
 | **Profiles & Automation** | Six brand-neutral looks plus your own, day/night schedule, per-app profiles, hotkeys, wake recovery, integrations. |
 | **Display Snapshot** | Expands into a plain-language summary and recommendations. |
-| **?** | Studio tools: register lab, vendor packs, GPU, REST API, diagnostics, settings, about. |
+| **?** | Studio tools: register lab, vendor packs, GPU, REST API, diagnostics, about. |
+| **⚙ Settings** (Ctrl+,) | 3D acceleration, Reduce animations, language, accent color, administrator status, and **Advanced settings** (performance mode, frame-rate limit, live stats). |
 
 ## Command line
 
