@@ -4,11 +4,11 @@ labels: [bug]
 body:
   - type: textarea
     id: what
-    attributes: { label: What happened?, description: What did you do, what did you expect, what happened instead? }
+    attributes: { label: "What happened?", description: "What did you do, what did you expect, what happened instead?" }
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Orbit version, placeholder: "1.0.0 (Studio → About)" }
+    attributes: { label: Orbit version, placeholder: "1.2.0 (? → at the bottom)" }
     validations: { required: true }
   - type: dropdown
     id: os
@@ -19,4 +19,4 @@ body:
     attributes: { label: Monitor model(s) and connection, placeholder: "e.g. Dell U2723QE over USB-C" }
   - type: textarea
     id: logs
-    attributes: { label: Diagnostics, description: "Studio → Diagnostics → Export diagnostics bundle, then attach the file or paste the errors.", render: text }
+    attributes: { label: Report file, description: "⚙ → Report a problem → Save report file, then attach the file or paste its text.", render: text }

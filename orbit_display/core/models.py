@@ -47,11 +47,11 @@ class UnsupportedFeatureError(OrbitError):
 
 def strict_int(val: Any, name: str) -> int:
     if isinstance(val, bool) or val is None:
-        raise ValidationError(f"'{name}' must be an integer (got {val!r})")
+        raise ValidationError(f"'{name}' must be a whole number (got {val!r})")
     try:
         return int(val)
     except (TypeError, ValueError) as exc:
-        raise ValidationError(f"'{name}' must be an integer (got {val!r})") from exc
+        raise ValidationError(f"'{name}' must be a whole number (got {val!r})") from exc
 
 
 def strict_float(val: Any, name: str) -> float:
@@ -114,7 +114,6 @@ class Monitor:
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["rect"] = list(self.rect)
-        data["supported_vcp_hex"] = [f"0x{c:02X}" for c in self.supported_vcp_codes]
         return data
 
 
@@ -140,24 +139,6 @@ class VCPDefinition:
     requires_confirmation: bool = False
     caution: bool = False
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "code": self.code,
-            "code_hex": f"0x{self.code:02X}",
-            "name": self.name,
-            "category": self.category,
-            "access": self.access,
-            "value_type": self.value_type,
-            "description": self.description,
-            "min_value": self.min_value,
-            "max_value": self.max_value,
-            "values": {str(k): v for k, v in self.values.items()},
-            "vendor": self.vendor,
-            "destructive": self.destructive,
-            "requires_confirmation": self.requires_confirmation,
-            "caution": self.caution,
-        }
-
 
 @dataclass
 class VCPReading:
@@ -177,50 +158,7 @@ class VCPReading:
     caution: bool = False
     cached: bool = False
     error: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "code": self.code,
-            "code_hex": f"0x{self.code:02X}",
-            "name": self.name,
-            "category": self.category,
-            "current": self.current,
-            "maximum": self.maximum,
-            "vcp_type": self.vcp_type,
-            "supported": self.supported,
-            "access": self.access,
-            "values": {str(k): v for k, v in self.values.items()},
-            "label": self.values.get(self.current, ""),
-            "vendor": self.vendor,
-            "destructive": self.destructive,
-            "caution": self.caution,
-            "cached": self.cached,
-            "error": self.error,
-        }
-
-
-@dataclass
-class VCPScan:
-    monitor_id: str
-    start_code: int
-    end_code: int
-    probed: int
-    supported_count: int
-    vendor_count: int
-    duration_ms: float
-    readings: list[VCPReading] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "monitor_id": self.monitor_id,
-            "start_code": self.start_code,
-            "end_code": self.end_code,
-            "probed": self.probed,
-            "supported_count": self.supported_count,
-            "vendor_count": self.vendor_count,
-            "duration_ms": round(self.duration_ms, 2),
-            "readings": [r.to_dict() for r in self.readings],
-        }
+    silent: bool = False   # takes commands but never answers, so its state can't be known
 
 
 # ---------------------------------------------------------------------------
@@ -376,26 +314,6 @@ class Profile:
 # ---------------------------------------------------------------------------
 # Misc
 # ---------------------------------------------------------------------------
-
-@dataclass
-class GPUAdapter:
-    index: int
-    name: str
-    vendor_id: int
-    device_id: int
-    dedicated_vram_mb: int = 0
-    shared_memory_mb: int = 0
-    is_software: bool = False
-    feature_level: str = ""
-    outputs: list[str] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        data["vendor_hex"] = f"0x{self.vendor_id:04X}"
-        data["device_hex"] = f"0x{self.device_id:04X}"
-        data["vendor"] = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel", 0x106B: "Apple", 0x5143: "Qualcomm", 0x1414: "Microsoft"}.get(self.vendor_id, "Other")
-        return data
-
 
 @dataclass
 class ColorHealth:

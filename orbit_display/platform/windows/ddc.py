@@ -48,8 +48,6 @@ _dxva2.GetCapabilitiesStringLength.argtypes = [ctypes.c_size_t, ctypes.POINTER(w
 _dxva2.GetCapabilitiesStringLength.restype = wintypes.BOOL
 _dxva2.CapabilitiesRequestAndCapabilitiesReply.argtypes = [ctypes.c_size_t, ctypes.c_char_p, wintypes.DWORD]
 _dxva2.CapabilitiesRequestAndCapabilitiesReply.restype = wintypes.BOOL
-_dxva2.SaveCurrentSettings.argtypes = [ctypes.c_size_t]
-_dxva2.SaveCurrentSettings.restype = wintypes.BOOL
 
 
 class _WinSession(DDCSession):
@@ -63,9 +61,6 @@ class _WinSession(DDCSession):
 
     def write(self, code: int, value: int) -> bool:
         return bool(_dxva2.SetVCPFeature(self.handle, ctypes.c_ubyte(code), wintypes.DWORD(value)))
-
-    def save(self) -> bool:
-        return bool(_dxva2.SaveCurrentSettings(self.handle))
 
 
 def _norm(s: str) -> str:
@@ -135,67 +130,67 @@ class WindowsDDCTransport(DDCTransport):
         return parsed
 
     def enumerate(self, *, fast: bool = False) -> list[dict[str, Any]]:
-        with self._lock:
-            results: list[dict[str, Any]] = []
-            for hmon, dev, rect, primary in self._hmonitors():
-                adapter = ""
-                dd = DISPLAY_DEVICEW()
-                dd.cb = ctypes.sizeof(DISPLAY_DEVICEW)
-                i = 0
-                while _user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
-                    if _norm(dd.DeviceName) == _norm(dev):
-                        adapter = dd.DeviceString.strip()
-                        break
-                    i += 1
-                mon_id, mon_str = "", ""
-                for flag in (1, 0):  # EDD_GET_DEVICE_INTERFACE_NAME first
-                    dm = DISPLAY_DEVICEW()
-                    dm.cb = ctypes.sizeof(DISPLAY_DEVICEW)
-                    if _user32.EnumDisplayDevicesW(dev, 0, ctypes.byref(dm), flag):
-                        mon_id, mon_str = dm.DeviceID.strip(), dm.DeviceString.strip()
-                        break
-                edid = self._edid(mon_id)
-                mfg = edid.get("manufacturer_code", "")
-                if not mfg and mon_id.count("#") >= 2:
-                    mfg = mon_id.split("#")[1][:3].upper()
-                prod = edid.get("product_code", "")
-                short = dev.replace("\\\\.\\", "")
-                if not edid.get("friendly_name") and (not mon_str or mon_str.lower().startswith("generic")) and mfg:
-                    mon_str = f"{vendor_name(mfg)} {prod}".strip()
-                results.append({
-                    "monitor_id": f"{mfg}{prod}-{short}" if (mfg or prod) else short,
-                    "device_name": dev,
-                    "friendly_name": edid.get("friendly_name") or mon_str or short,
-                    "manufacturer_code": mfg,
-                    "product_code": prod,
-                    "serial_number": edid.get("serial_number", ""),
-                    "manufacture_year": edid.get("manufacture_year"),
-                    "manufacture_week": edid.get("manufacture_week"),
-                    "width_cm": int(edid.get("width_cm", 0)),
-                    "height_cm": int(edid.get("height_cm", 0)),
-                    "diagonal_in": float(edid.get("diagonal_in", 0.0)),
-                    "gamma_edid": float(edid.get("gamma", 2.2)),
-                    "is_internal_guess": mfg.upper() in INTERNAL_PANEL_MAKERS,
-                    "is_primary": primary,
-                    "adapter_name": adapter,
-                    "device_id": mon_id,
-                    "native_handle": hmon,
-                    "rect": rect,
-                })
-            return results
+        # Deliberately lock-free: listing displays must not wait while registers are being read.
+        results: list[dict[str, Any]] = []
+        for hmon, dev, rect, primary in self._hmonitors():
+            adapter = ""
+            dd = DISPLAY_DEVICEW()
+            dd.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+            i = 0
+            while _user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+                if _norm(dd.DeviceName) == _norm(dev):
+                    adapter = dd.DeviceString.strip()
+                    break
+                i += 1
+            mon_id, mon_str = "", ""
+            for flag in (1, 0):  # EDD_GET_DEVICE_INTERFACE_NAME first
+                dm = DISPLAY_DEVICEW()
+                dm.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+                if _user32.EnumDisplayDevicesW(dev, 0, ctypes.byref(dm), flag):
+                    mon_id, mon_str = dm.DeviceID.strip(), dm.DeviceString.strip()
+                    break
+            edid = self._edid(mon_id)
+            mfg = edid.get("manufacturer_code", "")
+            if not mfg and mon_id.count("#") >= 2:
+                mfg = mon_id.split("#")[1][:3].upper()
+            prod = edid.get("product_code", "")
+            short = dev.replace("\\\\.\\", "")
+            if not edid.get("friendly_name") and (not mon_str or mon_str.lower().startswith("generic")) and mfg:
+                mon_str = f"{vendor_name(mfg)} {prod}".strip()
+            results.append({
+                "monitor_id": f"{mfg}{prod}-{short}" if (mfg or prod) else short,
+                "device_name": dev,
+                "friendly_name": edid.get("friendly_name") or mon_str or short,
+                "manufacturer_code": mfg,
+                "product_code": prod,
+                "serial_number": edid.get("serial_number", ""),
+                "manufacture_year": edid.get("manufacture_year"),
+                "manufacture_week": edid.get("manufacture_week"),
+                "width_cm": int(edid.get("width_cm", 0)),
+                "height_cm": int(edid.get("height_cm", 0)),
+                "diagonal_in": float(edid.get("diagonal_in", 0.0)),
+                "gamma_edid": float(edid.get("gamma", 2.2)),
+                "is_internal_guess": mfg.upper() in INTERNAL_PANEL_MAKERS,
+                "is_primary": primary,
+                "adapter_name": adapter,
+                "device_id": mon_id,
+                "native_handle": hmon,
+                "rect": rect,
+            })
+        return results
 
     @contextlib.contextmanager
     def session(self, device_name: str) -> Iterator[DDCSession]:
         with self._lock:
             hmon = self._find_hmonitor(device_name)
             if hmon is None:
-                raise UnsupportedFeatureError(f"Monitor handle not found for {device_name}")
+                raise UnsupportedFeatureError("This monitor is not connected any more")
             count = wintypes.DWORD(0)
             if not _dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, ctypes.byref(count)) or count.value == 0:
-                raise UnsupportedFeatureError(f"No DDC/CI channel for {device_name}")
+                raise UnsupportedFeatureError("This screen can't be controlled like an external monitor")
             arr = (PHYSICAL_MONITOR * count.value)()
             if not _dxva2.GetPhysicalMonitorsFromHMONITOR(hmon, count.value, arr):
-                raise UnsupportedFeatureError(f"GetPhysicalMonitorsFromHMONITOR failed for {device_name}")
+                raise UnsupportedFeatureError("Windows did not give Orbit access to this monitor. Try again in a moment")
             try:
                 yield _WinSession(int(arr[0].hPhysicalMonitor))
             finally:

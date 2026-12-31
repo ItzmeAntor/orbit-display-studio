@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import math
 import threading
 import time
 from typing import Any, Iterator
@@ -80,9 +79,6 @@ class _DemoSession(DDCSession):
             r[0] = value
             return True
 
-    def save(self) -> bool:
-        return True
-
 
 class DemoState:
     def __init__(self) -> None:
@@ -123,7 +119,7 @@ class DemoTransport(DDCTransport):
     def session(self, device_name: str) -> Iterator[DDCSession]:
         regs = self.s.regs.get((device_name or "").upper())
         if not regs:
-            raise UnsupportedFeatureError(f"{device_name} has no DDC/CI channel")
+            raise UnsupportedFeatureError("This screen can't be controlled like an external monitor")
         yield _DemoSession(regs, self.s.lock)
 
 
@@ -177,7 +173,7 @@ class DemoDisplay(DisplayControl):
         cur = self.current_mode(device_name)
         w, h, hz = int(width or cur.width), int(height or cur.height), int(refresh_rate or cur.refresh_rate)
         if orientation is not None and orientation not in (0, 1, 2, 3):
-            raise ValidationError("orientation must be 0..3")
+            raise ValidationError("The rotation must be 0, 1, 2 or 3")
         if not any(m.width == w and m.height == h and m.refresh_rate == hz for m in self.list_modes(device_name)):
             raise ValidationError(f"{w}x{h}@{hz}Hz is not supported by this display")
         if test_only:
@@ -201,14 +197,14 @@ class DemoDisplay(DisplayControl):
     def set_sdr_brightness(self, device_name: str, pct: int, *, native_handle: int = 0, lut_fallback: bool = True) -> tuple[bool, str]:
         dev = self._spec(device_name)["device_name"]
         self.s.sdr[dev] = max(0, min(100, int(pct)))
-        return True, f"SDR content brightness {pct}% ({80 + pct * 4} nits)"
+        return True, f"Brightness {pct}%"
 
     def get_backlight(self, device_name: str = "") -> dict[str, Any]:
         return {"supported": True, "brightness": self.s.backlight, "method": "demo-backlight"}
 
     def set_backlight(self, pct: int, device_name: str = "") -> tuple[bool, str]:
         self.s.backlight = max(0, min(100, int(pct)))
-        return True, f"Built-in backlight {self.s.backlight}%"
+        return True, f"Brightness {self.s.backlight}%"
 
     def get_lut(self, device_name: str) -> ColorLUT:
         return ColorLUT.from_any(self.s.luts.get(device_name.upper()))
@@ -223,14 +219,12 @@ class DemoDisplay(DisplayControl):
         lut = self.get_lut(dev)
         conflicts, recs = [], []
         if self.s.hdr.get(dev) and lut.enabled:
-            conflicts.append("HDR is on while a software gamma ramp is active (highlights may clip).")
-            recs.append("Reset the software color and use SDR content brightness instead.")
+            conflicts.append("HDR and Orbit's color settings are both on, so bright areas can lose detail.")
+            recs.append("Reset the colors, or turn HDR off.")
         vib = (gpu_color or {}).get("digital_vibrance")
         if vib not in (None, 50) and self.s.hdr.get(dev):
-            conflicts.append(f"GPU vibrance is {vib} while HDR is on.")
-            recs.append("Reset vibrance to 50 for accurate HDR.")
-        if self.s.hdr.get(dev):
-            recs.append("In HDR, many monitors lock DDC brightness; use SDR content brightness.")
+            conflicts.append("Extra vibrance and HDR are both on.")
+            recs.append("Set vibrance back to 50.")
         return ColorHealth(monitor_id=monitor_id, status="conflict" if conflicts else "healthy", hdr_enabled=self.s.hdr.get(dev, False),
                            software_lut=lut.enabled, gpu_color_attached=gpu_color is not None and gpu_color.get("attached", False),
                            gpu_vibrance=vib, gpu_hue=(gpu_color or {}).get("hue_angle"), conflicts=conflicts, recommendations=recs)
@@ -241,30 +235,6 @@ class DemoGPU(GPUControl):
 
     def __init__(self, state: DemoState) -> None:
         self.s = state
-        self.t0 = time.monotonic()
-
-    def adapters(self) -> list[dict[str, Any]]:
-        return [
-            {"index": 0, "name": "Demo GeForce RTX", "vendor": "NVIDIA", "vendor_hex": "0x10DE", "device_hex": "0x2684",
-             "dedicated_vram_mb": 16384, "shared_memory_mb": 16000, "is_software": False, "feature_level": "12_2", "outputs": ["DEMO1", "DEMO2", "DEMO3"]},
-            {"index": 1, "name": "Demo Integrated Graphics", "vendor": "Intel", "vendor_hex": "0x8086", "device_hex": "0xA7A0",
-             "dedicated_vram_mb": 128, "shared_memory_mb": 8000, "is_software": False, "feature_level": "12_1", "outputs": ["DEMO4"]},
-        ]
-
-    def info(self, *, refresh: bool = False) -> dict[str, Any]:
-        return {"adapters": self.adapters(), "primary_adapter": self.adapters()[0], "hardware_3d_accelerated": True,
-                "opengl": {"available": True, "renderer": "Demo RTX/PCIe", "version": "4.6"},
-                "dwm": {"composition_enabled": True, "refresh_rate_hz": 170.0}, "nvapi": {"available": True, "driver_version": "999.99"}}
-
-    def telemetry(self) -> dict[str, Any]:
-        t = time.monotonic() - self.t0
-        return {"available": True, "timestamp": time.time(), "temperature_c": round(52 + 9 * math.sin(t / 7), 1),
-                "utilization_pct": round(38 + 30 * abs(math.sin(t / 3)), 1),
-                "dwm": {"refresh_rate_hz": 170.0, "frame_period_ms": 5.88, "frames_dropped": 0}}
-
-    def pipeline(self) -> dict[str, Any]:
-        return {"hardware_3d_accelerated": True, "primary_gpu": "Demo GeForce RTX", "d3d11_feature_level": "12_2",
-                "opengl_renderer": "Demo RTX/PCIe", "dwm_refresh_hz": 170.0, "renderer": "Demo"}
 
     def display_color(self, device_name: str) -> dict[str, Any]:
         dev = (device_name or "").upper()
@@ -274,13 +244,13 @@ class DemoGPU(GPUControl):
 
     def set_vibrance(self, device_name: str, level: int) -> tuple[bool, str]:
         if not 0 <= int(level) <= 100:
-            raise ValidationError("Vibrance must be 0..100")
+            raise ValidationError("Vibrance must be between 0 and 100")
         self.s.vibrance[device_name.upper()] = int(level)
-        return True, f"Digital vibrance {level}"
+        return True, f"Vibrance {level}"
 
     def set_hue(self, device_name: str, angle: int) -> tuple[bool, str]:
         if not 0 <= int(angle) <= 359:
-            raise ValidationError("Hue must be 0..359")
+            raise ValidationError("Hue must be between 0 and 359")
         self.s.hue[device_name.upper()] = int(angle)
         return True, f"Hue {angle}°"
 

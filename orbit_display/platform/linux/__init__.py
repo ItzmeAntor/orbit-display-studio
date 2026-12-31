@@ -6,7 +6,6 @@
 * Modes + software gamma: ``xrandr`` (X11) — Wayland compositors expose this
   through their own tools, so Orbit reports it as unsupported there.
 * Built-in backlight: ``/sys/class/backlight`` or ``brightnessctl``.
-* GPU telemetry: ``nvidia-smi`` when present, sysfs otherwise.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from typing import Any, Iterator
 from ...core.color import xrandr_gamma_and_brightness
 from ...core.edid import INTERNAL_PANEL_MAKERS, parse_edid
 from ...core.models import ColorHealth, ColorLUT, DisplayMode, UnsupportedFeatureError, ValidationError
-from ..base import DDCSession, DDCTransport, DisplayControl, GPUControl, Platform, SystemHooks
+from ..base import DDCSession, DDCTransport, DisplayControl, Platform, SystemHooks
 
 I2C_SLAVE = 0x0703
 DDC_ADDR = 0x37
@@ -91,14 +90,6 @@ class _I2CSession(DDCSession):
         except OSError:
             return False
 
-    def save(self) -> bool:
-        try:
-            self._send(bytes([0x0C]))
-            time.sleep(0.2)
-            return True
-        except OSError:
-            return False
-
     def capabilities(self) -> str:
         out = bytearray()
         offset = 0
@@ -141,10 +132,6 @@ class _DdcutilSession(DDCSession):
 
     def write(self, code: int, value: int) -> bool:
         rc, _ = _run(["ddcutil", "--bus", self.bus, "setvcp", f"{code:02x}", str(value), "--noverify"])
-        return rc == 0
-
-    def save(self) -> bool:
-        rc, _ = _run(["ddcutil", "--bus", self.bus, "scs"])
         return rc == 0
 
 
@@ -238,7 +225,7 @@ class LinuxDDCTransport(DDCTransport):
         m = re.fullmatch(r"I2C-(\d+)", key)
         if m:
             return int(m.group(1))
-        raise UnsupportedFeatureError(f"No DDC/CI I2C bus found for {device_name}")
+        raise UnsupportedFeatureError("Orbit can't find a control channel (DDC/CI) for this screen")
 
     @contextlib.contextmanager
     def session(self, device_name: str) -> Iterator[DDCSession]:
@@ -257,7 +244,7 @@ class LinuxDDCTransport(DDCTransport):
                 yield _DdcutilSession(bus)
             else:
                 raise UnsupportedFeatureError(
-                    f"/dev/i2c-{bus} is not accessible. Run 'sudo modprobe i2c-dev' and add your user to the 'i2c' group, or install ddcutil.")
+                    f"Orbit may not use /dev/i2c-{bus}. Run 'sudo modprobe i2c-dev' and add your user to the 'i2c' group, or install ddcutil.")
 
     def capabilities(self, device_name: str) -> str:
         try:
@@ -316,12 +303,12 @@ class LinuxDisplay(DisplayControl):
         for c in cand:
             if c in q:
                 return q[c]
-        raise UnsupportedFeatureError(f"xrandr output for {device_name} not found (Wayland session or unknown connector)")
+        raise UnsupportedFeatureError("Orbit can't change the resolution or colors of this screen. That needs an X11 session")
 
     def current_mode(self, device_name: str) -> DisplayMode:
         out = self._output(device_name)
         if out["current"] is None:
-            raise UnsupportedFeatureError("No active mode")
+            raise UnsupportedFeatureError("This screen is off")
         return out["current"]
 
     def list_modes(self, device_name: str) -> list[DisplayMode]:
@@ -347,10 +334,10 @@ class LinuxDisplay(DisplayControl):
             args += ["--rate", str(int(refresh_rate))]
         if orientation is not None:
             if orientation not in (0, 1, 2, 3):
-                raise ValidationError("orientation must be 0..3")
+                raise ValidationError("The rotation must be 0, 1, 2 or 3")
             args += ["--rotate", ["normal", "left", "inverted", "right"][orientation]]
         if test_only:
-            return True, "xrandr mode accepted (test only)"
+            return True, "Mode supported (test only)"
         rc, msg = _run(args)
         return rc == 0, ("Display mode applied" if rc == 0 else msg.strip())
 
@@ -370,13 +357,13 @@ class LinuxDisplay(DisplayControl):
             try:
                 mx = int(Path(dev, "max_brightness").read_text())
                 Path(dev, "brightness").write_text(str(round(mx * pct / 100)))
-                return True, f"Backlight set to {pct}%"
+                return True, f"Brightness {pct}%"
             except (OSError, ValueError):
                 break
         if shutil.which("brightnessctl"):
             rc, msg = _run(["brightnessctl", "set", f"{pct}%"])
-            return rc == 0, f"Backlight set to {pct}% (brightnessctl)" if rc == 0 else msg
-        raise UnsupportedFeatureError("Backlight not writable: add a udev rule or install brightnessctl")
+            return rc == 0, f"Brightness {pct}%" if rc == 0 else msg
+        raise UnsupportedFeatureError("Orbit may not change the built-in brightness. Install brightnessctl, or add the rule in packaging/linux")
 
     def get_lut(self, device_name: str) -> ColorLUT:
         return ColorLUT.from_any(self._luts.get(device_name.upper()))
@@ -387,48 +374,13 @@ class LinuxDisplay(DisplayControl):
         rc, msg = _run(["xrandr", "--output", out["name"], "--gamma", f"{r}:{g}:{b}", "--brightness", str(bright)])
         if rc == 0:
             self._luts[device_name.upper()] = lut
-            return True, "Software color applied via xrandr gamma"
+            return True, "Colors applied"
         return False, msg.strip()
 
     def color_health(self, monitor_id: str, device_name: str, *, device_id: str = "", gpu_color: dict[str, Any] | None = None) -> ColorHealth:
         lut = self.get_lut(device_name)
-        recs = [] if self.has_xrandr else ["Software gamma needs an X11 session; on Wayland use your compositor's night-light."]
+        recs = [] if self.has_xrandr else ["Screen colors need an X11 session. On Wayland, use the night light of your desktop."]
         return ColorHealth(monitor_id=monitor_id, status="healthy", software_lut=lut.enabled, recommendations=recs)
-
-
-class LinuxGPU(GPUControl):
-    name = "sysfs+nvidia-smi"
-
-    def adapters(self) -> list[dict[str, Any]]:
-        out = []
-        for i, card in enumerate(sorted(glob.glob("/sys/class/drm/card[0-9]"))):
-            try:
-                ven = int(Path(card, "device/vendor").read_text(), 16)
-                dev = int(Path(card, "device/device").read_text(), 16)
-            except (OSError, ValueError):
-                continue
-            vendor = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel"}.get(ven, "Other")
-            out.append({"index": i, "name": f"{vendor} GPU ({Path(card).name})", "vendor": vendor,
-                        "vendor_hex": f"0x{ven:04X}", "device_hex": f"0x{dev:04X}", "is_software": False})
-        return out
-
-    def telemetry(self) -> dict[str, Any]:
-        if shutil.which("nvidia-smi"):
-            rc, out = _run(["nvidia-smi", "--query-gpu=name,temperature.gpu,utilization.gpu,driver_version",
-                            "--format=csv,noheader,nounits"])
-            if rc == 0 and out.strip():
-                name, temp, util, drv = [s.strip() for s in out.splitlines()[0].split(",")[:4]]
-                return {"available": True, "gpu": name, "temperature_c": float(temp), "utilization_pct": float(util), "driver": drv}
-        for hw in glob.glob("/sys/class/drm/card[0-9]/device/hwmon/hwmon*/temp1_input"):
-            try:
-                return {"available": True, "temperature_c": int(Path(hw).read_text()) / 1000.0, "utilization_pct": None}
-            except (OSError, ValueError):
-                continue
-        return {"available": False}
-
-    def pipeline(self) -> dict[str, Any]:
-        a = self.adapters()
-        return {"hardware_3d_accelerated": bool(a), "primary_gpu": a[0]["name"] if a else "", "renderer": "Mesa / vendor driver"}
 
 
 class LinuxHooks(SystemHooks):
@@ -452,6 +404,6 @@ def create_platform() -> Platform:
     if not glob.glob("/dev/i2c-*"):
         notes.append("Load the i2c-dev kernel module (sudo modprobe i2c-dev) to enable DDC/CI.")
     if not os.environ.get("DISPLAY"):
-        notes.append("No X11 DISPLAY: resolution and software gamma controls are disabled (Wayland).")
+        notes.append("Resolution and screen colors can't be changed in a Wayland session.")
     notes.append("Global hotkeys: bind 'orbit-display --brightness +10' in your desktop's keyboard settings.")
-    return Platform(name="linux", transport=t, display=LinuxDisplay(), gpu=LinuxGPU(), system=LinuxHooks(), notes=notes)
+    return Platform(name="linux", transport=t, display=LinuxDisplay(), system=LinuxHooks(), notes=notes)

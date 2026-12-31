@@ -1,6 +1,6 @@
-name: Monitor support / vendor pack
+name: Monitor support
 description: Share what works (or doesn't) on your monitor
-labels: [vendor-pack]
+labels: [monitor-support]
 body:
   - type: input
     id: model
@@ -8,8 +8,8 @@ body:
     validations: { required: true }
   - type: input
     id: pnp
-    attributes: { label: PNP code, description: "Shown in orbit-display --list-monitors (first 3 letters of the id, e.g. ACR, DEL, GSM)" }
+    attributes: { label: Brand code, description: "First 3 letters of the id in orbit-display --list-monitors, e.g. ACR, DEL, GSM" }
   - type: textarea
     id: findings
-    attributes: { label: Registers you tested, description: "Code, values and what each value did. A JSON vendor pack is even better." }
+    attributes: { label: "What works and what doesn't?", description: "For example: brightness works, Overdrive is missing." }
     validations: { required: true }

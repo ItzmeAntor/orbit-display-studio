@@ -1,10 +1,10 @@
 # Security
 
-Orbit controls hardware and runs a local HTTP API, so we take reports seriously.
+Orbit controls hardware and runs a small local server for its own window, so we take reports seriously.
 
-* The API binds to `127.0.0.1` by default. Exposing it on a network (`--host 0.0.0.0`) without `--api-key` prints a warning — don't do it on untrusted networks.
-* Requests with a foreign `Host` or `Origin` header are rejected (DNS-rebinding / CSRF protection); write requests must be JSON.
-* Destructive registers (factory resets, panel off) require explicit confirmation.
-* Webhooks are only sent to URLs you configure.
+* The server listens on `127.0.0.1` only, so other computers can't reach it. `--host` can open it to your network; without `--api-key` Orbit then prints a warning. Don't do that on a network you don't trust.
+* Requests with a foreign `Host` or `Origin` header are rejected, so a web page in your browser can't control your monitors. Requests that change something must be JSON.
+* Factory resets and switching the screen off need a confirmation.
+* Orbit sends nothing over the internet.
 
 Please report vulnerabilities privately through the repository's security advisory form rather than a public issue. We aim to respond within 7 days.

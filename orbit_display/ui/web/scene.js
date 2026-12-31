@@ -63,6 +63,7 @@ export class Scene {
     this.seed();
     this.resize = this.resize.bind(this);
     this.loopGen = 0;
+    this.holds = new Set();   // reasons not to animate right now
     this.rafId = 0;
     new ResizeObserver(this.resize).observe(canvas);
     document.addEventListener("visibilitychange", () => (document.hidden ? this.stop() : this.start()));
@@ -158,13 +159,19 @@ export class Scene {
   }
 
   start() {
-    if (this.running || this.static || document.hidden) return;
+    if (this.running || this.static || document.hidden || this.holds.size) return;
     this.running = true;
     this.last = performance.now();
     this.fpsWindow = this.last;
     this.frames = 0;
     const gen = ++this.loopGen; // a frame from an older loop must never keep running
     this.rafId = requestAnimationFrame((now) => this.frame(now, gen));
+  }
+
+  /** Pause while nobody can see the scene (window in the tray, a sheet in front of it). */
+  hold(reason, on) {
+    on ? this.holds.add(reason) : this.holds.delete(reason);
+    this.holds.size ? this.stop() : this.start();
   }
 
   stop() {

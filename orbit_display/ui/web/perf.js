@@ -12,7 +12,6 @@ export const perf = {
   autoReason: "",
   hw: null,              // detection results
   motionReduced: false,
-  listeners: new Set(),
 };
 
 let scene = null;
@@ -69,8 +68,8 @@ export function apply() {
   const root = document.documentElement;
   root.dataset.perf = tier;
   root.dataset.motion = perf.motionReduced ? "reduce" : "full";
-  scene?.configure({ tier, fpsLimit: perf.fpsLimit, animate: !perf.motionReduced });  // only "Reduce animations" freezes the scene; Low just animates lighter
-  for (const fn of perf.listeners) fn(perf);
+  const limit = perf.fpsLimit || (perf.setting === "auto" ? 60 : 0);  // 144 fps costs more than twice the power and looks the same here
+  scene?.configure({ tier, fpsLimit: limit, animate: !perf.motionReduced });  // only "Reduce animations" freezes the scene; Low just animates lighter
 }
 
 export async function initPerf(sceneRef, settings) {

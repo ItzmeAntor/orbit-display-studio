@@ -65,7 +65,8 @@ def test_profile_software_fallback(studio):
 
 def test_profile_capture_roundtrip(studio, tmp_path):
     p = studio.save_profile("Mine", monitor="acer", capture=True)
-    assert p.settings["overdrive"] == 1 and p.display["width"] == 2560
+    assert p.settings["overdrive"] == 1 and "input" not in p.settings
+    assert p.display == {} and studio.save_profile("Sneaky", display={"width": 1280, "height": 720}).display == {}
     path = studio.profiles.export("Mine", tmp_path)
     studio.profiles.delete("Mine")
     assert studio.profiles.import_(path).name == "Mine"
@@ -86,16 +87,35 @@ def test_safety_confirm(studio):
     assert studio.confirm_safety(tok)["status"] == "confirmed"
 
 
+def test_second_change_replaces_the_first_countdown(studio):
+    first = studio.begin_safety("acer", timeout_sec=0.6)["token"]
+    studio.set_mode("acer", width=2560, height=1440, refresh_rate=60)
+    second = studio.begin_safety("acer", timeout_sec=5)["token"]
+    studio.set_mode("acer", width=2560, height=1440, refresh_rate=144)
+    assert studio.safety_status(first)["status"] == "replaced"
+    assert studio.confirm_safety(second)["status"] == "confirmed"
+    time.sleep(0.8)
+    assert studio.get_monitor("acer", refresh=True).refresh_hz == 144
+    studio.revert_safety(second)                              # back to where the first change began
+    assert studio.get_monitor("acer", refresh=True).refresh_hz == 170
+
+
+def test_countdowns_of_two_monitors_do_not_mix(studio):
+    first = studio.begin_safety("acer", timeout_sec=5)["token"]
+    studio.begin_safety("dell", timeout_sec=5)
+    assert studio.confirm_safety(first)["status"] == "confirmed"
+
+
 def test_reset_scopes(studio):
     with pytest.raises(ConfirmationRequiredError):
         studio.reset_defaults("acer", scope="all")
     assert "gaming_defaults" in studio.reset_defaults("acer", scope="gaming")["actions"]
 
 
-def test_scan_and_conflicts(studio):
-    scan = studio.scan_vcp("acer")
-    assert scan.supported_count > 30 and scan.vendor_count >= 10
-    assert studio.check_conflicts("acer", "0xE5", 9)["has_warnings"]
+def test_raw_register_tools_are_gone(studio):
+    for name in ("scan_vcp", "set_vcp", "catalog", "check_conflicts", "vendor_save", "gpu_info", "perf", "api_logs"):
+        assert not hasattr(studio, name)
+    assert studio.set_control("acer", "black_equalizer", 9)["ok"]  # firmware rules are still checked on every write
 
 
 def test_crosshair_validation(studio):
@@ -108,10 +128,11 @@ def test_automation(studio):
     a = studio.automation
     r = a.evaluate_app_rules("cs2.exe")
     assert r["switched"] and r["profile"] == "Competitive"
-    assert a.evaluate_app_rules("explorer.exe")["restored_default"]
+    assert a.evaluate_app_rules("explorer.exe")["restored_previous"]
     s = a.evaluate_schedule(force=True, now=datetime(2026, 1, 1, 23, 0))
     assert s["phase"] == "night" and s["applied"]
     assert a.trigger("brightness_delta", {"delta": -5})["ok"]
-    with pytest.raises(ValidationError):
-        a.trigger("explode")
+    for action in ("explode", "power_off", "kvm_switch"):
+        with pytest.raises(ValidationError):
+            a.trigger(action)
     assert a.osd_events(0)

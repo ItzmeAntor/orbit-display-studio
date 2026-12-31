@@ -1,4 +1,4 @@
-"""Windows backend: dxva2 DDC/CI, DisplayConfig/GDI, \\.\\LCD, NVAPI/DXGI, Win32 hooks."""
+"""Windows backend: dxva2 DDC/CI, DisplayConfig/GDI, \\.\\LCD, NVAPI, Win32 hooks."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from typing import Any, Callable
 
 from ...core.models import ColorHealth, ColorLUT, DisplayMode
 from ..base import DisplayControl, GPUControl, Platform, SystemHooks
+from . import brightness_keys
 from ._win32_display import WinDisplayController, enable_per_monitor_dpi_v2
-from ._win32_gpu import GPUAccelerationManager
+from ._win32_gpu import NVAPIController
 from .ddc import WindowsDDCTransport
 
 
@@ -84,36 +85,19 @@ class WindowsDisplay(DisplayControl):
 
 
 class WindowsGPU(GPUControl):
-    name = "dxgi+nvapi"
+    name = "nvapi"
 
     def __init__(self) -> None:
-        self.g = GPUAccelerationManager()
-
-    def adapters(self) -> list[dict[str, Any]]:
-        return [a.to_dict() for a in self.g.enumerate_dxgi_adapters()]
-
-    def info(self, *, refresh: bool = False) -> dict[str, Any]:
-        return self.g.get_gpu_info(refresh=refresh)
-
-    def telemetry(self) -> dict[str, Any]:
-        t = self.g.get_gpu_telemetry()
-        nv = t.get("nvapi") or {}
-        t["available"] = True
-        t["temperature_c"] = nv.get("temperature_c")
-        t["utilization_pct"] = nv.get("gpu_utilization_pct")
-        return t
-
-    def pipeline(self) -> dict[str, Any]:
-        return self.g.get_pipeline_summary()
+        self.nv = NVAPIController()
 
     def display_color(self, device_name: str) -> dict[str, Any]:
-        return self.g.nvapi.get_display_color(device_name)
+        return self.nv.get_display_color(device_name)
 
     def set_vibrance(self, device_name: str, level: int) -> tuple[bool, str]:
-        return self.g.nvapi.set_digital_vibrance(device_name, level)
+        return self.nv.set_digital_vibrance(device_name, level)
 
     def set_hue(self, device_name: str, angle: int) -> tuple[bool, str]:
-        return self.g.nvapi.set_hue_angle(device_name, angle)
+        return self.nv.set_hue_angle(device_name, angle)
 
 
 # ---------------------------------------------------------------------------
@@ -159,8 +143,12 @@ VK = {"UP": 0x26, "DOWN": 0x28, "LEFT": 0x25, "RIGHT": 0x27, "SPACE": 0x20, "ENT
 
 
 def parse_hotkey(combo: str) -> tuple[int, int] | None:
+    """Modifiers and key code for RegisterHotKey, or None if Orbit must not register it.
+
+    Windows takes a registered key away from every program, so a plain letter (or Shift + letter)
+    would stop working for typing. Only F1-F12 may stand without Ctrl, Alt or Win."""
     parts = [p.strip().upper() for p in (combo or "").split("+") if p.strip()]
-    mods, vk = 0x4000, None  # MOD_NOREPEAT
+    mods, vk = 0, None
     for p in parts:
         if p in MODS:
             mods |= MODS[p]
@@ -168,15 +156,35 @@ def parse_hotkey(combo: str) -> tuple[int, int] | None:
             vk = VK[p]
         else:
             return None
-    return (mods, vk) if vk is not None else None
+    if vk is None or not (mods & ~MODS["SHIFT"] or VK["F1"] <= vk <= VK["F12"]):
+        return None
+    return mods | 0x4000, vk  # MOD_NOREPEAT
 
 
 class WindowsHooks(SystemHooks):
     name = "win32"
     supports_hotkeys = True
+    supports_brightness_keys = True
 
     def __init__(self) -> None:
         self._tid = 0
+        self._keys_tid = 0
+        self.failed_hotkeys: list[str] = []  # shortcuts another program already owns
+
+    def watch_brightness_keys(self, on_panel: Callable[[int], None], on_key: Callable[[tuple[int, bool], bool], None],
+                              on_display: Callable[[], None], stop: Any) -> None:
+        brightness_keys.repair_popup()
+        brightness_keys.watch(on_panel, on_key, on_display, stop, lambda tid: setattr(self, "_keys_tid", tid))
+
+    def wake_brightness_keys(self) -> None:
+        if self._keys_tid:
+            _user32.PostThreadMessageW(self._keys_tid, WM_QUIT, 0, 0)
+
+    def cover_brightness_popup(self, on: bool) -> None:
+        brightness_keys.cover_popup() if on else brightness_keys.uncover_popup()
+
+    def monitor_under_mouse(self) -> str:
+        return brightness_keys.monitor_under_mouse()
 
     def foreground_app(self) -> str:
         hwnd = _user32.GetForegroundWindow()
@@ -224,11 +232,14 @@ class WindowsHooks(SystemHooks):
         _user32.RegisterClassW(ctypes.byref(wc))
         hwnd = _user32.CreateWindowExW(0, cls, "OrbitHooks", 0, 0, 0, 0, 0, None, None, hinst, None)
         registered: list[int] = []
+        self.failed_hotkeys = []
         try:
             for hk_id, combo in hotkeys:
                 parsed = parse_hotkey(combo)
                 if parsed and _user32.RegisterHotKey(hwnd, hk_id, parsed[0], parsed[1]):
                     registered.append(hk_id)
+                else:
+                    self.failed_hotkeys.append(combo)
             msg = wintypes.MSG()
             while not stop.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_HOTKEY:

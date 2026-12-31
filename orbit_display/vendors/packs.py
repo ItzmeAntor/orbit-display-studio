@@ -1,9 +1,8 @@
 """Built-in vendor packs.
 
-Only the Acer pack ships register-level gaming controls verified on real
-hardware (SA242Y P1). Other brands map the standard MCCS controls, carry the
-quirks that are widely reported by the community, and are flagged so users
-can verify with the VCP scanner and extend them through user packs.
+Only the Acer pack ships gaming controls, verified on real hardware (SA242Y P1).
+Every other brand gets the standard MCCS controls. LG switches inputs through its
+own register 0xF4, as reported by users.
 """
 
 from __future__ import annotations
@@ -35,11 +34,11 @@ def standard_controls() -> list[C]:
 
 STANDARD_RESET_PICTURE = [(0x12, 50), (0x14, 5), (0x16, 50), (0x18, 50), (0x1A, 50)]
 
+# Shown to the user as they are: plain words, no register codes.
 COMMON_RULES = [
-    ConflictRule("dpms_off", 0xD6, "caution", "Power mode 4/5 turns the panel off until it is woken by input or the power button.",
-                 "Only use for scripted screen-off; keep a keyboard nearby.", when=lambda v: v is not None and v >= 4),
-    ConflictRule("osd_lock", 0xCA, "info", "Locking the OSD disables the monitor's physical buttons.",
-                 "Unlock with value 2 from Orbit or the CLI.", when=lambda v: v == 1),
+    ConflictRule("dpms_off", 0xD6, "warning", "The screen turns off. Press the monitor's power button to turn it on again.",
+                 when=lambda v: v is not None and v >= 4),
+    ConflictRule("osd_lock", 0xCA, "info", "The buttons on the monitor stop working until you unlock them in Orbit.", when=lambda v: v == 1),
 ]
 
 
@@ -51,7 +50,7 @@ def _acer() -> VendorPack:
             0: "Standard", 1: "ECO", 2: "Graphics", 3: "Movie", 4: "Action", 9: "Racing", 12: "Sports", 13: "User", 20: "HDR", 21: "FPS", 22: "RTS",
         }, vendor="Acer"),
         D(0xE3, "Fine Backlight PWM", "Acer", "rw", "continuous", "12-bit backlight duty", 0, 4095, vendor="Acer"),
-        D(0xE4, "ACM (Adaptive Contrast)", "Acer", "rw", "non_continuous", "Dynamic contrast", 0, 3, {0: "Off", 1: "On", 2: "Auto", 3: "High"}, vendor="Acer"),
+        D(0xE4, "Auto contrast", "Acer", "rw", "non_continuous", "Dynamic contrast (ACM)", 0, 3, {0: "Off", 1: "On", 2: "Auto", 3: "High"}, vendor="Acer"),
         D(0xE5, "Black Boost", "Acer Gaming", "rw", "continuous", "Shadow lift 0..10", 0, 10, vendor="Acer"),
         D(0xE6, "Adaptive-Sync / FreeSync", "Acer Gaming", "rw", "non_continuous", "VRR toggle (unlisted in caps)", 0, 1, {0: "Off", 1: "On"}, vendor="Acer", caution=True),
         D(0xE7, "Overdrive", "Acer Gaming", "rw", "non_continuous", "Pixel response overdrive", 0, 3, {0: "Off", 1: "Normal", 2: "Extreme"}, vendor="Acer"),
@@ -59,39 +58,31 @@ def _acer() -> VendorPack:
         D(0xE9, "Hardware Aim Point", "Acer Hidden", "rw", "non_continuous", "OSD crosshair slot (unlisted)", 0, 255, {0: "Off", 1: "Crosshair 1", 2: "Crosshair 2", 3: "Crosshair 3", 255: "Unset"}, vendor="Acer", caution=True),
         D(0xEA, "Ultra-Low Latency", "Acer Hidden", "rw", "non_continuous", "Scaler bypass slot (unlisted)", 0, 255, {0: "Off", 1: "On", 255: "Unset"}, vendor="Acer", caution=True),
     ]
-    for code in range(0xEB, 0x100):
-        registers.append(D(code, f"Acer Service 0x{code:02X}", "Acer Service", "rw", "continuous", "Manufacturer service register", 0, 65535, vendor="Acer", caution=True))
 
     controls = standard_controls()
     controls = [c for c in controls if c.key != "picture_mode"] + [
-        C("picture_mode", 0xE2, note="Acer scenario modes"),
+        C("picture_mode", 0xE2),
         C("overdrive", 0xE7, levels=[0, 1, 2], labels=["Off", "Normal", "Extreme"]),
         C("adaptive_sync", 0xE6, levels=[0, 1]),
         C("low_blue_light", 0xE8, levels=[0, 1, 2, 3, 4]),
         C("black_equalizer", 0xE5, scale=(0, 10)),
         C("dynamic_contrast", 0xE4, levels=[0, 1, 2, 3]),
-        C("low_latency", 0xEA, levels=[0, 1], note="Unlisted on some models"),
-        C("crosshair_hw", 0xE9, levels=[0, 1, 2, 3], note="Unlisted on some models; software crosshair is the fallback"),
+        C("low_latency", 0xEA, levels=[0, 1], note="Not every Acer monitor has this"),
+        C("crosshair_hw", 0xE9, levels=[0, 1, 2, 3], note="Not every Acer monitor has this. Orbit's own crosshair works on all of them"),
         C("eco_mode", 0xE1, levels=[0, 1, 2]),
         C("backlight_fine", 0xE3, scale=(0, 4095)),
     ]
     rules = COMMON_RULES + [
-        ConflictRule("freesync_locks_overdrive", 0xE7, "warning", "Adaptive-Sync is ON, which locks Overdrive in Acer firmware.",
-                     "Orbit will briefly switch Adaptive-Sync off, write Overdrive, then switch it back on.", state_code=0xE6, state_value=1),
-        ConflictRule("overdrive_overshoot", 0xE7, "warning", "Extreme overdrive often causes inverse ghosting (bright coronas).",
-                     "Normal is the cleanest setting at high refresh rates.", when=lambda v: v == 2),
-        ConflictRule("freesync_vrb", 0xE6, "info", "Turning Adaptive-Sync on disables VRB strobing and locks Overdrive in the OSD.",
-                     "Set Overdrive first, or let Orbit sequence it.", when=lambda v: v == 1),
-        ConflictRule("bluelight_vrb", 0xE8, "info", "On some revisions 0xE8 shares the VRB slot and cannot run with Adaptive-Sync.",
+        ConflictRule("freesync_locks_overdrive", 0xE7, "info", "Orbit switches Adaptive-Sync off for a moment to change Overdrive.",
+                     state_code=0xE6, state_value=1),
+        ConflictRule("overdrive_overshoot", 0xE7, "warning", "Extreme can leave bright trails behind moving objects. Normal usually looks best.",
+                     when=lambda v: v == 2),
+        ConflictRule("bluelight_vrb", 0xE8, "info", "On some monitors the blue light filter does not work while Adaptive-Sync is on.",
                      when=lambda v: v is not None and v > 0, state_code=0xE6, state_value=1),
-        ConflictRule("acm_pumping", 0xE4, "warning", "ACM shifts the backlight dynamically and causes brightness pumping.",
-                     "Keep ACM off for stable luminance.", when=lambda v: v is None or v != 0),
-        ConflictRule("black_boost_washout", 0xE5, "warning", "Black Boost above 6 lifts shadows to milky grey.",
-                     "Stay between 0 and 4.", when=lambda v: v is not None and v > 6),
-        ConflictRule("unlisted_e9", 0xE9, "caution", "0xE9 is not in the capabilities string (often reads 255).",
-                     "Write carefully, or use the software crosshair."),
-        ConflictRule("unlisted_ea", 0xEA, "caution", "0xEA is not in the capabilities string (often reads 255).",
-                     "Verify the effect after writing."),
+        ConflictRule("acm_pumping", 0xE4, "warning", "Auto contrast changes the brightness by itself while you watch. Off is best for most people.",
+                     when=lambda v: v is None or v != 0),
+        ConflictRule("black_boost_washout", 0xE5, "warning", "Above 6, dark parts of the picture can turn grey. 0 to 4 looks best.",
+                     when=lambda v: v is not None and v > 6),
     ]
     return VendorPack(
         vendor_id="acer", name="Acer", pnp_codes={"ACR"},
@@ -99,14 +90,12 @@ def _acer() -> VendorPack:
         sequences=[GuardedSequence("overdrive", 0xE6, 1, 0, "Acer firmware locks Overdrive while Adaptive-Sync is on")],
         reset_picture=STANDARD_RESET_PICTURE + [(0xE4, 0), (0xE8, 0)],
         reset_gaming=[(0xE2, 0), (0xE4, 0), (0xE5, 0), (0xE6, 0), (0xE7, 1), (0xE6, 1)],
-        notes="Gaming registers 0xE0-0xEA verified on Acer SA242Y P1. Other Acer models usually share the Realtek scaler map.",
-        verified_models=["SA242Y P1 (ACR101B)"],
     )
 
 
 def _lg() -> VendorPack:
-    controls = standard_controls() + [C("input", 0xF4, note="LG uses 0xF4 with LG-specific input values")]
-    controls = [c for c in controls if not (c.key == "input" and c.code == 0x60)]
+    # Many LG UltraGear / UltraFine models ignore 0x60 and switch inputs through 0xF4 (reported by users).
+    controls = [c for c in standard_controls() if c.key != "input"] + [C("input", 0xF4)]
     return VendorPack(
         vendor_id="lg", name="LG", pnp_codes={"GSM"},
         registers=[D(0xF4, "Input Select (LG)", "LG", "rw", "non_continuous", "LG input switch register", 0, 255,
@@ -114,17 +103,14 @@ def _lg() -> VendorPack:
         controls=controls, rules=list(COMMON_RULES),
         input_values={0x90: "HDMI-1", 0x91: "HDMI-2", 0xD0: "DisplayPort-1", 0xD1: "USB-C"}, input_code=0xF4,
         reset_picture=STANDARD_RESET_PICTURE,
-        notes="Many LG UltraGear / UltraFine models ignore 0x60 writes and switch inputs through 0xF4 (community-reported).",
-        source="community",
     )
 
 
-def _simple(vendor_id: str, name: str, pnp: set[str], notes: str, **extra) -> VendorPack:
+def _simple(vendor_id: str, name: str, pnp: set[str]) -> VendorPack:
     return VendorPack(
         vendor_id=vendor_id, name=name, pnp_codes=pnp,
         controls=standard_controls(), rules=list(COMMON_RULES),
-        reset_picture=STANDARD_RESET_PICTURE, notes=notes,
-        source=extra.pop("source", "community"), **extra,
+        reset_picture=STANDARD_RESET_PICTURE,
     )
 
 
@@ -132,41 +118,32 @@ def builtin_packs() -> list[VendorPack]:
     return [
         _acer(),
         _lg(),
-        _simple("dell", "Dell / Alienware", {"DEL", "ALI"}, "Excellent MCCS compliance. USB-C input is 0x1B on most U-series models."),
-        _simple("samsung", "Samsung", {"SAM", "SEC"}, "Enable 'DDC/CI' (sometimes under System > PC/AV mode) in the OSD before use. Odyssey models may restrict writes in Game mode."),
-        _simple("asus", "ASUS / ROG", {"AUS", "ACI"}, "GameVisual presets map to 0xDC on many models; verify with the VCP scanner."),
-        _simple("benq", "BenQ / ZOWIE", {"BNQ", "ZOW"}, "ZOWIE models expose picture modes on 0xDC; DyAc is not exposed over DDC on most firmware."),
-        _simple("msi", "MSI", {"MSI"}, "Gaming OSD registers are vendor-specific; scan 0xE0-0xFF and save a user pack."),
-        _simple("gigabyte", "Gigabyte / AORUS", {"GBT"}, "OSD Sidekick features use vendor registers; standard MCCS controls work."),
-        _simple("hp", "HP / OMEN", {"HWP", "HPN"}, "Standard MCCS. Some models need DDC/CI enabled in the OSD."),
-        _simple("lenovo", "Lenovo / Legion", {"LEN"}, "Standard MCCS."),
-        _simple("viewsonic", "ViewSonic", {"VSC"}, "Standard MCCS. Elite models expose extra gaming registers."),
-        _simple("aoc", "AOC / AGON", {"AOC"}, "Standard MCCS. Overdrive is often on a vendor register; scan to discover it."),
-        _simple("philips", "Philips / Evnia", {"PHL"}, "Standard MCCS. SmartImage presets may map to 0xDC."),
-        _simple("eizo", "EIZO", {"EIZ", "ENC"}, "Advanced calibration is USB-only; DDC covers brightness / contrast / input."),
-        _simple("sony", "Sony / INZONE", {"SNY"}, "Standard MCCS."),
-        _simple("xiaomi", "Xiaomi / Redmi", {"XMI"}, "Standard MCCS."),
-        _simple("koorui", "KOORUI / HKC", {"KOS", "HKC"}, "Standard MCCS."),
-        _simple("iiyama", "iiyama", {"IVM"}, "Standard MCCS."),
-        _simple("nec", "NEC / Sharp NEC", {"NEC"}, "Excellent MCCS compliance including 6-axis color."),
-        _simple("huawei", "Huawei", {"HUW"}, "Standard MCCS."),
-        _simple("razer", "Razer", {"RZR"}, "Standard MCCS."),
+        _simple("dell", "Dell / Alienware", {"DEL", "ALI"}),
+        _simple("samsung", "Samsung", {"SAM", "SEC"}),
+        _simple("asus", "ASUS / ROG", {"AUS", "ACI"}),
+        _simple("benq", "BenQ / ZOWIE", {"BNQ", "ZOW"}),
+        _simple("msi", "MSI", {"MSI"}),
+        _simple("gigabyte", "Gigabyte / AORUS", {"GBT"}),
+        _simple("hp", "HP / OMEN", {"HWP", "HPN"}),
+        _simple("lenovo", "Lenovo / Legion", {"LEN"}),
+        _simple("viewsonic", "ViewSonic", {"VSC"}),
+        _simple("aoc", "AOC / AGON", {"AOC"}),
+        _simple("philips", "Philips / Evnia", {"PHL"}),
+        _simple("eizo", "EIZO", {"EIZ", "ENC"}),
+        _simple("sony", "Sony / INZONE", {"SNY"}),
+        _simple("xiaomi", "Xiaomi / Redmi", {"XMI"}),
+        _simple("koorui", "KOORUI / HKC", {"KOS", "HKC"}),
+        _simple("iiyama", "iiyama", {"IVM"}),
+        _simple("nec", "NEC / Sharp NEC", {"NEC"}),
+        _simple("huawei", "Huawei", {"HUW"}),
+        _simple("razer", "Razer", {"RZR"}),
     ]
 
 
 def generic_pack() -> VendorPack:
-    return VendorPack(
-        vendor_id="generic", name="Generic MCCS", pnp_codes=set(),
-        controls=standard_controls(), rules=list(COMMON_RULES),
-        reset_picture=STANDARD_RESET_PICTURE,
-        notes="Any DDC/CI monitor. Use the VCP scanner to discover extra registers and save them as a user pack.",
-        source="builtin",
-    )
+    return _simple("generic", "Generic MCCS", set())
 
 
 def internal_pack() -> VendorPack:
-    return VendorPack(
-        vendor_id="internal", name="Built-in panel", pnp_codes=set(),
-        notes="Laptop / all-in-one panels are controlled through the OS backlight API and the software color pipeline.",
-        source="builtin",
-    )
+    """Laptop panels: no DDC/CI, so brightness comes from the OS and color from the graphics card."""
+    return VendorPack(vendor_id="internal", name="Built-in panel", pnp_codes=set())

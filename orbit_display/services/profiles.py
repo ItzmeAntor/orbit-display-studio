@@ -7,11 +7,12 @@ import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..core.models import ColorLUT, NotFoundError, Profile, ValidationError
 
-_SAFE = re.compile(r"[^A-Za-z0-9 _\-\.\(\)]+")
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')  # everything else, in any alphabet, may be part of a file name
+_RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\.|$)", re.I)  # names Windows keeps for itself
 
 
 def builtin_profiles() -> list[Profile]:
@@ -26,7 +27,6 @@ def builtin_profiles() -> list[Profile]:
             name="Competitive", builtin=True, accent="#F43F5E", tags=["gaming"],
             description="Fast and clean for shooters: Overdrive normal, Adaptive-Sync on, mild shadow boost, low input lag.",
             settings={"overdrive": 1, "adaptive_sync": 1, "black_equalizer": 3, "dynamic_contrast": 0, "low_blue_light": 0, "low_latency": 1},
-            display={"preset": "native_max"},
         ),
         Profile(
             name="Cinema", builtin=True, accent="#A855F7", tags=["media"],
@@ -60,13 +60,29 @@ class ProfileStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._builtins = {p.name.lower(): p for p in builtin_profiles()}
+        self.on_deleted: Callable[[str], None] | None = None
 
     @staticmethod
     def _file_name(name: str) -> str:
-        clean = _SAFE.sub("_", name).strip().replace(" ", "_")
+        clean = _UNSAFE.sub("_", name).strip(" .").replace(" ", "_")
         if not clean:
             raise ValidationError("Profile name is empty")
-        return f"{clean[:80]}.json"
+        return f"{'_' if _RESERVED.match(clean) else ''}{clean[:80]}.json"
+
+    def _path_for(self, name: str) -> Path:
+        """The file that already holds this profile, or a free one: two names must never share a file."""
+        for path in self.dir.glob("*.json"):
+            try:
+                if str(json.loads(path.read_text(encoding="utf-8")).get("name", "")).strip().lower() == name.strip().lower():
+                    return path
+            except Exception:
+                continue
+        first = path = self.dir / self._file_name(name)
+        n = 1
+        while path.exists():
+            n += 1
+            path = first.with_name(f"{first.stem}_{n}.json")
+        return path
 
     def _user(self) -> dict[str, Profile]:
         out: dict[str, Profile] = {}
@@ -104,21 +120,27 @@ class ProfileStore:
         if len(profile.name) > 80:
             raise ValidationError("Profile name is too long (max 80)")
         profile.builtin = False
+        profile.display = {}  # looks never change the resolution, also not ones saved by an older version
         profile.updated_at = datetime.now(timezone.utc).isoformat()
         with self._lock:
-            (self.dir / self._file_name(profile.name)).write_text(json.dumps(profile.to_dict(), indent=2), encoding="utf-8")
+            self._path_for(profile.name).write_text(json.dumps(profile.to_dict(), indent=2), encoding="utf-8")
         return profile
 
     def delete(self, name: str) -> bool:
-        key = (name or "").strip().lower()
+        key, deleted = (name or "").strip().lower(), False
         with self._lock:
             for path in self.dir.glob("*.json"):
                 try:
                     if json.loads(path.read_text(encoding="utf-8")).get("name", "").lower() == key:
                         path.unlink()
-                        return True
+                        deleted = True
+                        break
                 except Exception:
                     continue
+        if deleted:
+            if self.on_deleted is not None:
+                self.on_deleted(name)
+            return True
         if key in self._builtins:
             raise ValidationError(f"'{name}' is a built-in profile and cannot be deleted")
         raise NotFoundError(f"Profile '{name}' not found")

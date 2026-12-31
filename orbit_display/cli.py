@@ -1,4 +1,4 @@
-"""Command line: launch the app, run headless, or fire one-shot commands.
+"""Command line: launch the app, run it without a window, or fire one-shot commands.
 
 One-shot commands talk to an already running Orbit (GUI or --api-only) over its
 local API when one is found, otherwise they drive the hardware directly.
@@ -9,13 +9,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 from typing import Any
 
+from .core.models import ValidationError
 from .services.paths import APP_NAME, PUBLISHER, VERSION
 
-EXIT_OK, EXIT_ERR, EXIT_USAGE = 0, 1, 2
+EXIT_OK, EXIT_ERR = 0, 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,17 +28,16 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     run = p.add_argument_group("run modes")
     run.add_argument("--demo", action="store_true", help="use simulated monitors (no hardware needed)")
-    run.add_argument("--api-only", action="store_true", help="run the REST API headless")
+    run.add_argument("--api-only", action="store_true", help="run without a window or tray icon")
     run.add_argument("--browser", action="store_true", help="open the UI in the default browser instead of a native window")
     run.add_argument("--minimized", action="store_true", help="start hidden in the tray")
-    run.add_argument("--host", default="127.0.0.1", help="API bind host (default 127.0.0.1)")
-    run.add_argument("--port", type=int, default=8421, help="API port (default 8421)")
-    run.add_argument("--api-key", default=None, help="require this X-API-Key for /api routes")
-    run.add_argument("--smoke-test", action="store_true", help="verify UI + API and exit")
+    run.add_argument("--host", default="127.0.0.1", help="address Orbit listens on (default 127.0.0.1, this PC only)")
+    run.add_argument("--port", type=int, default=8421, help="port Orbit listens on (default 8421)")
+    run.add_argument("--api-key", default=None, help="only accept requests that carry this key")
+    run.add_argument("--smoke-test", action="store_true", help="check that Orbit starts, then exit")
     gpu = run.add_mutually_exclusive_group()
-    gpu.add_argument("--gpu", dest="gpu", action="store_const", const=True, default=None, help="force hardware acceleration on for this run")
-    gpu.add_argument("--no-gpu", dest="gpu", action="store_const", const=False, help="software rendering for this run (old or problematic GPUs)")
-    run.add_argument("--performance", choices=["auto", "high", "balanced", "low"], help="save the performance mode (auto adapts to your PC)")
+    gpu.add_argument("--gpu", dest="gpu", action="store_const", const=True, default=None, help="turn 3D acceleration on for this run")
+    gpu.add_argument("--no-gpu", dest="gpu", action="store_const", const=False, help="turn 3D acceleration off for this run (if the window stays black)")
     run.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
     run.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION} by {PUBLISHER}")
 
@@ -46,19 +47,16 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("--brightness", metavar="N|+N|-N", help="set or nudge brightness")
     one.add_argument("--apply-profile", metavar="NAME")
     one.add_argument("--list-profiles", action="store_true")
-    one.add_argument("--input", metavar="SOURCE", help="hdmi1, hdmi2, dp1, dp2, usbc, vga or a hex code")
+    one.add_argument("--input", metavar="SOURCE", help="hdmi1, hdmi2, dp1, dp2, usbc or vga")
     one.add_argument("--hdr", choices=["on", "off", "toggle"])
-    one.add_argument("--set", metavar="CONTROL=VALUE", action="append", help="brand-neutral control, e.g. overdrive=1, low_blue_light=3")
-    one.add_argument("--controls", action="store_true", help="print controls with live values")
-    one.add_argument("--vcp-get", metavar="CODE")
-    one.add_argument("--vcp-set", metavar="CODE=VALUE")
-    one.add_argument("--scan", action="store_true", help="scan VCP 0x00-0xFF")
-    one.add_argument("--native-max", action="store_true", help="native resolution at the highest refresh rate")
-    one.add_argument("--list-vendors", action="store_true")
-    one.add_argument("--export-logs", nargs="?", const="", metavar="PATH")
+    one.add_argument("--set", metavar="CONTROL=VALUE", action="append", help="change a setting, e.g. overdrive=1 or low_blue_light=3")
     one.add_argument("--json", action="store_true", help="machine-readable output")
-    one.add_argument("--no-remote", action="store_true", help="never forward to a running instance")
+    one.add_argument("--no-remote", action="store_true", help="do not pass the command to an Orbit that is already open")
     return p
+
+
+# Orbit talks to its own running copy. A system proxy or VPN client must never get in between.
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
 
 class Remote:
@@ -73,7 +71,7 @@ class Remote:
         if self.key:
             req.add_header("X-API-Key", self.key)
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with _direct(req, timeout=15) as r:
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
             try:
@@ -84,10 +82,12 @@ class Remote:
 
 
 def find_remote(host: str, port: int, key: str | None) -> Remote | None:
+    """The Orbit that is already open, if any. A demo copy does not count: its monitors are not real."""
     h = "127.0.0.1" if host in ("0.0.0.0", "") else host
     try:
-        with urllib.request.urlopen(f"http://{h}:{port}/health", timeout=0.4) as r:
-            if json.loads(r.read()).get("app") == APP_NAME:
+        with _direct(f"http://{h}:{port}/health", timeout=0.4) as r:
+            d = json.loads(r.read())
+            if d.get("app") == APP_NAME and not d.get("demo"):
                 return Remote(f"http://{h}:{port}", key)
     except Exception:
         return None
@@ -127,14 +127,16 @@ def run_oneshot(a: argparse.Namespace) -> int:
             studio = Studio(demo=a.demo)
         return studio
 
-    targets: list[str]
-    if a.monitor == "all":
-        mons = remote.call("GET", "/api/v1/monitors?fast=true")["monitors"] if remote else [m.to_dict() for m in S().list_monitors()]
-        targets = [m["monitor_id"] for m in mons]
-    else:
-        targets = [a.monitor]
-    m = quote(targets[0], safe="")
+    code = EXIT_OK
     try:
+        targets = [a.monitor]
+        if a.monitor == "all":
+            mons = remote.call("GET", "/api/v1/monitors?fast=true")["monitors"] if remote else [m.to_dict() for m in S().list_monitors()]
+            targets = [m["monitor_id"] for m in mons]
+        if not targets:
+            raise SystemExit("error: No screens found")
+        if a.input and len(targets) > 1:
+            raise SystemExit("error: --input works on one screen at a time. Name it, for example --monitor acer")
         if a.list_monitors:
             mons = remote.call("GET", "/api/v1/monitors")["monitors"] if remote else [x.to_dict() for x in S().list_monitors(refresh=True)]
             if a.json:
@@ -146,35 +148,41 @@ def run_oneshot(a: argparse.Namespace) -> int:
         if a.list_profiles:
             profs = remote.call("GET", "/api/v1/profiles")["profiles"] if remote else [p.to_dict() for p in S().profiles.list()]
             _print(profs if a.json else [f"{p['name']}{' (built-in)' if p['builtin'] else ''} — {p['description']}" for p in profs], a.json)
-        if a.list_vendors:
-            v = remote.call("GET", "/api/v1/vendors")["vendors"] if remote else S().vendor_list()
-            _print(v if a.json else [f"{x['vendor_id']:<12} {x['name']:<22} PNP {','.join(x['pnp_codes']) or '—':<10} {x['source']}" for x in v], a.json)
         if a.brightness is not None:
             raw = a.brightness.strip()
+            try:
+                step = int(raw)
+            except ValueError:
+                raise ValidationError(f"Brightness must be a number like 70, +10 or -10 (got {a.brightness!r})") from None
             for tgt in targets:
                 mm = quote(tgt, safe="")
                 if raw[0] in "+-":
                     cur = remote.call("GET", f"/api/v1/monitors/{mm}/brightness")["brightness"] if remote else S().get_brightness(tgt)["brightness"]
-                    val = max(0, min(100, int(cur) + int(raw)))
+                    val = max(0, min(100, int(cur) + step))
                 else:
-                    val = int(raw)
+                    val = step
                 res = remote.call("POST", f"/api/v1/monitors/{mm}/brightness", {"value": val}) if remote else dict(zip(("ok", "message"), S().set_brightness(tgt, val)))
                 _print(res if a.json else f"{tgt}: {res['message']}", a.json)
         if a.apply_profile:
             body = {"monitor_id": "all" if a.monitor == "all" else a.monitor}
             res = remote.call("POST", f"/api/v1/profiles/{quote(a.apply_profile, safe='')}/apply", body) if remote else S().apply_profile(a.apply_profile, body["monitor_id"])
-            _print(res, a.json or True)
+            _print(res, True)
         if a.input:
-            res = remote.call("POST", f"/api/v1/monitors/{m}/kvm", {"input_source": a.input}) if remote else S().kvm_switch(targets[0], input_source=a.input)
+            res = remote.call("POST", f"/api/v1/monitors/{quote(targets[0], safe='')}/kvm", {"input_source": a.input}) if remote else S().kvm_switch(targets[0], input_source=a.input)
             _print(res if a.json else f"{res['input_label']}: {res['ddc_message']}", a.json)
         if a.hdr:
-            if a.hdr == "toggle":
-                cur = remote.call("GET", f"/api/v1/monitors/{m}")["hdr_enabled"] if remote else S().get_monitor(targets[0]).hdr_enabled
-                on = not cur
-            else:
-                on = a.hdr == "on"
-            res = remote.call("POST", f"/api/v1/monitors/{m}/hdr", {"enabled": on}) if remote else dict(zip(("ok", "message"), S().set_hdr(targets[0], on)))
-            _print(res if a.json else res["message"], a.json)
+            for tgt in targets:
+                mm = quote(tgt, safe="")
+                try:
+                    if a.hdr == "toggle":
+                        on = not (remote.call("GET", f"/api/v1/monitors/{mm}")["hdr_enabled"] if remote else S().get_monitor(tgt).hdr_enabled)
+                    else:
+                        on = a.hdr == "on"
+                    res = remote.call("POST", f"/api/v1/monitors/{mm}/hdr", {"enabled": on}) if remote else dict(zip(("ok", "message"), S().set_hdr(tgt, on)))
+                    _print(res if a.json else f"{tgt}: {res['message']}", a.json)
+                except (Exception, SystemExit) as exc:  # a screen without HDR must not stop the others
+                    print(f"error: {tgt}: {str(exc).removeprefix('error: ')}", file=sys.stderr)
+                    code = EXIT_ERR
         for key, val in _parse_pairs(a.set or []):
             v: Any
             try:
@@ -184,27 +192,8 @@ def run_oneshot(a: argparse.Namespace) -> int:
             for tgt in targets:
                 mm = quote(tgt, safe="")
                 res = remote.call("POST", f"/api/v1/monitors/{mm}/controls/{key}", {"value": v}) if remote else S().set_control(tgt, key, v)
-                _print(res if a.json else f"{tgt}: {key} → {val} ({res.get('message', '')})", a.json)
-        if a.controls:
-            res = remote.call("GET", f"/api/v1/monitors/{m}/controls") if remote else S().controls(targets[0])
-            _print(res if a.json else [f"{c['key']:<20} {str(c['value']):<8} {c['code_hex']}  {'' if c['available'] else '(n/a)'}" for c in res["controls"]], a.json)
-        if a.vcp_get:
-            res = remote.call("GET", f"/api/v1/monitors/{m}/vcp/{quote(a.vcp_get)}") if remote else S().get_vcp(targets[0], a.vcp_get).to_dict()
-            _print(res if a.json else f"{res['code_hex']} {res['name']}: {res['current']} / {res['maximum']} {res['label']}", a.json)
-        if a.vcp_set:
-            (code, val), = _parse_pairs([a.vcp_set])
-            res = remote.call("POST", f"/api/v1/monitors/{m}/vcp/{quote(code)}", {"value": int(val, 0)}) if remote else dict(zip(("ok", "message"), S().set_vcp(targets[0], code, int(val, 0))))
-            _print(res if a.json else res["message"], a.json)
-        if a.scan:
-            res = remote.call("GET", f"/api/v1/monitors/{m}/vcp") if remote else S().scan_vcp(targets[0]).to_dict()
-            _print(res if a.json else [f"{r['code_hex']}  {r['name']:<34} {r['current']:>6} / {r['maximum']:<6} {r['label']}" for r in res["readings"]], a.json)
-        if a.native_max:
-            res = remote.call("POST", f"/api/v1/monitors/{m}/native-max") if remote else dict(zip(("ok", "message"), S().apply_native_max(targets[0])))
-            _print(res if a.json else res["message"], a.json)
-        if a.export_logs is not None:
-            path = remote.call("POST", "/api/v1/logs/errors/export", {"destination": a.export_logs or None})["path"] if remote else S().export_logs(a.export_logs or None)
-            print(path)
-        return EXIT_OK
+                _print(res if a.json else f"{tgt}: {key} -> {val} ({res.get('message', '')})", a.json)
+        return code
     except SystemExit:
         raise
     except Exception as exc:
@@ -215,11 +204,38 @@ def run_oneshot(a: argparse.Namespace) -> int:
             studio.shutdown()
 
 
-ONESHOT = ("list_monitors", "list_profiles", "list_vendors", "brightness", "apply_profile", "input", "hdr", "set", "controls",
-           "vcp_get", "vcp_set", "scan", "native_max", "export_logs")
+ONESHOT = ("list_monitors", "list_profiles", "brightness", "apply_profile", "input", "hdr", "set")
+
+
+def _hand_over(a: argparse.Namespace, wait: float = 0.0) -> bool:
+    """Orbit is already open: show that window instead of starting a second copy.
+
+    Two copies would talk to the monitor at the same time and corrupt each other's DDC/CI messages.
+    ``wait`` gives a copy that is just starting time to open its window."""
+    end = time.monotonic() + wait
+    while (remote := find_remote(a.host, a.port, a.api_key)) is not None:
+        if _show_window(remote, a.minimized):
+            return True
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.25)
+    return False
+
+
+def _show_window(remote: Remote, minimized: bool) -> bool:
+    try:
+        remote.call("GET", "/api/v1/about")  # refuses a wrong API key
+        if not minimized:
+            remote.call("POST", "/api/v1/app/show", {})
+        return True
+    except (Exception, SystemExit):
+        return False  # no window or an older copy: start normally
 
 
 def main(argv: list[str] | None = None) -> int:
+    for f in (sys.stdout, sys.stderr):
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(errors="replace")  # a file or another program may not take every letter, e.g. a Bangla name
     raw = list(sys.argv[1:] if argv is None else argv)
     a = build_parser().parse_args(argv)
     from .elevation import ensure_admin
@@ -229,13 +245,13 @@ def main(argv: list[str] | None = None) -> int:
         if remote is None and not ensure_admin(raw, console=True):
             return EXIT_OK
         return run_oneshot(a)
+    if not (a.restarted or a.demo or a.api_only or a.smoke_test) and _hand_over(a):
+        return EXIT_OK
     if not ensure_admin(raw, console=a.api_only or a.smoke_test):
         return EXIT_OK  # an elevated copy has taken over (or the user cancelled)
 
     from .services.studio import Studio
     studio = Studio(demo=a.demo)
-    if a.performance:
-        studio.update_settings({"performance": a.performance})
     if a.smoke_test:
         from .ui.shell import smoke_test
         try:
@@ -245,10 +261,16 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             studio.shutdown()
     if a.api_only:
-        st = studio.start_api(a.host, a.port, api_key=a.api_key)
-        print(f"{APP_NAME} API on {st['base_url']}  ·  docs {st['docs_url']}  ·  UI {st['ui_url']}  (Ctrl+C to stop)")
+        try:
+            st = studio.start_api(a.host, a.port, api_key=a.api_key)
+        except OSError as exc:
+            print(f"error: Orbit can't use port {a.port}. Close the program that uses it or choose another --port. ({exc})", file=sys.stderr)
+            studio.shutdown()
+            return EXIT_ERR
+        studio.automation.resume()
+        print(f"{APP_NAME} is running at {st['ui_url']}  (Ctrl+C to stop)")
         if a.host not in ("127.0.0.1", "localhost", "::1") and not a.api_key:
-            print("warning: the API is reachable from your network without an API key. Pass --api-key.", file=sys.stderr)
+            print("warning: anyone on your network can control your monitors. Add --api-key to protect Orbit.", file=sys.stderr)
         try:
             import threading
             threading.Event().wait()
@@ -257,8 +279,16 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             studio.shutdown()
         return EXIT_OK
-    from .ui.shell import Shell
-    return Shell(studio, host=a.host, port=a.port, api_key=a.api_key, restarted=a.restarted, gpu=a.gpu).run(minimized=a.minimized, browser=a.browser)
+    from .ui.shell import PortTaken, Shell
+    opts = {"host": a.host, "port": a.port, "api_key": a.api_key, "restarted": a.restarted, "gpu": a.gpu}
+    try:
+        shell = Shell(studio, **opts)
+    except PortTaken:  # two quick starts: the other copy was not listening yet when we looked for it
+        if not a.demo and _hand_over(a, wait=3.0):
+            studio.shutdown()
+            return EXIT_OK
+        shell = Shell(studio, **opts, any_port=True)
+    return shell.run(minimized=a.minimized, browser=a.browser)
 
 
 if __name__ == "__main__":

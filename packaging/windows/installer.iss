@@ -1,7 +1,7 @@
 ; Inno Setup script — builds OrbitDisplayStudio-Setup.exe from dist\OrbitDisplayStudio.exe
 ; iscc packaging\windows\installer.iss
 #define AppName "Orbit Display Studio"
-#define AppVersion "1.1.3"
+#define AppVersion "1.3.0"
 #ifndef SrcDir
   #define SrcDir "..\..\dist"
 #endif
@@ -15,7 +15,7 @@ AppPublisherURL=https://github.com/ItzmeAntor/orbit-display-studio
 AppSupportURL=https://github.com/ItzmeAntor/orbit-display-studio/issues
 AppUpdatesURL=https://github.com/ItzmeAntor/orbit-display-studio/releases
 AppCopyright=Copyright (C) 2026 Antor
-VersionInfoVersion=1.1.3.0
+VersionInfoVersion=1.3.0.0
 VersionInfoCompany=Antor
 VersionInfoDescription=Orbit Display Studio Setup
 SetupIconFile=orbit.ico
@@ -42,8 +42,12 @@ Name: "{group}\{#AppName}"; Filename: "{app}\OrbitDisplayStudio.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\OrbitDisplayStudio.exe"; Tasks: desktopicon
 
 [Run]
+; Unticked in a newer setup: remove the task an earlier setup made.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Orbit Display Studio"""; Flags: runhidden; Tasks: not autostart
 ; Orbit needs admin rights; a scheduled task with highest privileges starts it at sign-in without a UAC prompt.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Create /F /RL HIGHEST /SC ONLOGON /DELAY 0000:15 /TN ""Orbit Display Studio"" /TR ""\""{app}\OrbitDisplayStudio.exe\"" --minimized"""; Flags: runhidden; Tasks: autostart
+; By default Windows stops scheduled tasks when a laptop is unplugged, and after 3 days.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Set-ScheduledTask -TaskName 'Orbit Display Studio' -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero))"""; Flags: runhidden; Tasks: autostart
 Filename: "{app}\OrbitDisplayStudio.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

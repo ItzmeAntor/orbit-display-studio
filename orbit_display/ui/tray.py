@@ -36,7 +36,13 @@ class Tray:
         M, I = pystray.Menu, pystray.MenuItem
 
         def apply(name: str) -> Callable[..., None]:
-            return lambda *_: threading.Thread(target=lambda: self.s.automation.trigger("apply_profile", {"profile": name}, source="tray"), daemon=True).start()
+            def run() -> None:
+                try:
+                    self.s.automation.trigger("apply_profile", {"profile": name}, source="tray")
+                except Exception as exc:  # deleted meanwhile, or no monitor
+                    self.s.log_error("tray", f"Profile '{name}' could not be applied", str(exc))
+                    self.s.automation.osd("Profile not applied", name, source="tray")
+            return lambda *_: threading.Thread(target=run, daemon=True).start()
 
         def bright(v: int) -> Callable[..., None]:
             return lambda *_: threading.Thread(target=lambda: self.s.sync_brightness(v), daemon=True).start()

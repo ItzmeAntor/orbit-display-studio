@@ -20,7 +20,6 @@ import os
 import subprocess
 import sys
 
-ERROR_CANCELLED = 1223
 SKIP_ENV = "ORBIT_NO_ELEVATE"  # developers / CI only
 
 
@@ -88,7 +87,7 @@ def _relaunch_elevated(args: list[str], console: bool = False) -> int:
 def _ask_retry() -> bool:
     MB_RETRYCANCEL, MB_ICONWARNING, MB_SETFOREGROUND, IDRETRY = 0x5, 0x30, 0x10000, 4
     text = ("Orbit Display Studio needs administrator permission to control your monitor hardware "
-            "(brightness, color and gaming settings over DDC/CI, HDR and display modes).\n\n"
+            "(brightness, color, gaming settings and resolution).\n\n"
             "Click Retry and then Yes in the Windows prompt to continue.")
     return ctypes.windll.user32.MessageBoxW(None, text, "Administrator permission required",
                                             MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) == IDRETRY

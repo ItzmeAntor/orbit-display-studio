@@ -2,14 +2,13 @@
 
 A *vendor pack* teaches Orbit about one monitor brand:
 
-* extra VCP registers (gaming / hidden / service codes),
+* extra VCP registers (gaming and picture settings of that brand),
 * *semantic controls* – brand-neutral names such as ``overdrive`` or
   ``low_blue_light`` mapped onto that brand's registers and values,
 * firmware conflict rules (e.g. Acer locks Overdrive while FreeSync is on),
 * optional guarded write sequences and reset defaults.
 
-Packs are plain data, so the community can ship new ones as JSON files
-(see ``docs/VENDOR_PACKS.md``) without touching Python.
+The packs themselves are in ``packs.py``.
 """
 
 from __future__ import annotations
@@ -34,16 +33,16 @@ SEMANTIC_VOCABULARY: dict[str, dict[str, Any]] = {
     "volume":            {"label": "Volume", "group": "audio", "min": 0, "max": 100},
     "mute":              {"label": "Mute", "group": "audio", "levels": ["Unmuted", "Muted"]},
     "osd_lock":          {"label": "Button lock", "group": "osd", "levels": ["Unlocked", "Locked"]},
-    "osd_language":      {"label": "OSD language", "group": "osd"},
+    "osd_language":      {"label": "Menu language", "group": "osd"},
     "power":             {"label": "Power state", "group": "power"},
     # Normalised gaming vocabulary (level index -> meaning)
     "overdrive":         {"label": "Overdrive", "group": "gaming", "levels": ["Off", "Normal", "Fast", "Fastest"]},
     "adaptive_sync":     {"label": "Adaptive-Sync", "group": "gaming", "levels": ["Off", "On"]},
     "low_blue_light":    {"label": "Low blue light", "group": "comfort", "levels": ["Off", "Low", "Medium", "High", "Max"]},
     "black_equalizer":   {"label": "Shadow boost", "group": "gaming", "min": 0, "max": 10},
-    "dynamic_contrast":  {"label": "Dynamic contrast", "group": "picture", "levels": ["Off", "On", "Auto", "High"]},
+    "dynamic_contrast":  {"label": "Auto contrast", "group": "picture", "levels": ["Off", "On", "Auto", "High"]},
     "low_latency":       {"label": "Low input lag", "group": "gaming", "levels": ["Off", "On"]},
-    "crosshair_hw":      {"label": "Hardware crosshair", "group": "gaming", "levels": ["Off", "Style 1", "Style 2", "Style 3"]},
+    "crosshair_hw":      {"label": "Monitor's own crosshair", "group": "gaming", "levels": ["Off", "Style 1", "Style 2", "Style 3"]},
     "motion_blur_reduction": {"label": "Motion blur reduction", "group": "gaming", "levels": ["Off", "On"]},
     "eco_mode":          {"label": "Eco mode", "group": "power", "levels": ["Standard", "Eco", "Performance"]},
     "backlight_fine":    {"label": "Fine backlight", "group": "picture", "min": 0, "max": 100},
@@ -68,7 +67,7 @@ class SemanticControl:
     def encode(self, normalized: int) -> int:
         if self.levels is not None:
             if not 0 <= normalized < len(self.levels):
-                raise ValidationError(f"'{self.key}' level must be 0..{len(self.levels) - 1} (got {normalized})")
+                raise ValidationError(f"{SEMANTIC_VOCABULARY.get(self.key, {}).get('label', self.key)} must be between 0 and {len(self.levels) - 1} (got {normalized})")
             return self.levels[normalized]
         if self.scale is not None:
             voc = SEMANTIC_VOCABULARY.get(self.key, {})
@@ -98,7 +97,6 @@ class SemanticControl:
             "label": voc.get("label", self.key),
             "group": voc.get("group", "other"),
             "code": self.code,
-            "code_hex": f"0x{self.code:02X}",
             "levels": list(self.levels) if self.levels is not None else None,
             "labels": list(labels) if labels and self.levels is not None else None,
             "scale": list(self.scale) if self.scale else None,
@@ -114,9 +112,8 @@ class ConflictRule:
 
     rule_id: str
     code: int
-    level: str                                  # info | warning | caution | danger
+    level: str                                  # info | warning | danger
     message: str
-    recommendation: str = ""
     when: Callable[[int | None], bool] | None = None
     state_code: int | None = None
     state_value: int | None = None
@@ -156,9 +153,6 @@ class VendorPack:
     reset_gaming: list[tuple[int, int]] = field(default_factory=list)
     input_values: dict[int, str] = field(default_factory=dict)  # overrides for 0x60 labels
     input_code: int = 0x60
-    notes: str = ""
-    verified_models: list[str] = field(default_factory=list)
-    source: str = "builtin"     # builtin | community | user
 
     def control(self, key: str) -> SemanticControl | None:
         return next((c for c in self.controls if c.key == key), None)
@@ -169,29 +163,5 @@ class VendorPack:
     def sequence_for(self, key: str) -> GuardedSequence | None:
         return next((s for s in self.sequences if s.target_key == key), None)
 
-    def to_dict(self, *, full: bool = False) -> dict[str, Any]:
-        data: dict[str, Any] = {
-            "vendor_id": self.vendor_id,
-            "name": self.name,
-            "pnp_codes": sorted(self.pnp_codes),
-            "control_count": len(self.controls),
-            "register_count": len(self.registers),
-            "rule_count": len(self.rules),
-            "notes": self.notes,
-            "verified_models": list(self.verified_models),
-            "source": self.source,
-        }
-        if full:
-            data["registers"] = [r.to_dict() for r in self.registers]
-            data["controls"] = [c.to_dict() for c in self.controls]
-            data["rules"] = [
-                {"rule_id": r.rule_id, "code_hex": f"0x{r.code:02X}", "level": r.level, "message": r.message, "recommendation": r.recommendation}
-                for r in self.rules
-            ]
-            data["sequences"] = [
-                {"target": s.target_key, "guard_code": f"0x{s.guard_code:02X}", "guard_on": s.guard_on, "guard_off": s.guard_off, "reason": s.reason}
-                for s in self.sequences
-            ]
-            data["input_values"] = {str(k): v for k, v in self.input_values.items()}
-            data["input_code"] = f"0x{self.input_code:02X}"
-        return data
+    def to_dict(self) -> dict[str, Any]:
+        return {"vendor_id": self.vendor_id, "name": self.name}

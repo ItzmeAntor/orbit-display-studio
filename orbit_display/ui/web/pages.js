@@ -1,10 +1,9 @@
-// Sheet pages. Each page: { title, wide?, render(ctx, host) }.
-import { h, svg, get, post, del, enc, toast, throttle, debounce } from "./lib.js";
+// Every page of the settings sheet. Plain words, few choices: this app is for everybody.
+import { h, svg, get, post, del, enc, toast, showError, copyText, throttle, debounce } from "./lib.js";
 import { t, LANGS, setLang, currentLang, applyStaticStrings } from "./i18n.js";
-import { openLab } from "./lab.js";
 
 const mid = (ctx) => enc(ctx.state.mon?.monitor_id || "default");
-const COLORS = ["#ff6a1a", "#ffa23a", "#f7dc2e", "#5cc94a", "#a945e8", "#3aa7ff", "#ff4f8b", "#8d8d8d"];
+const monitorUrl = (ctx, path) => `/api/v1/monitors/${mid(ctx)}/${path}`;
 
 // ------------------------------------------------------------------ building blocks
 function row(icon, title, sub, onclick) {
@@ -15,18 +14,7 @@ function section(title, ...kids) {
   return h("section", title ? h("h4", title) : null, ...kids);
 }
 
-function statBlock({ title, note, big, segments = [], footnote, boxed }) {
-  const total = segments.reduce((a, s) => a + Math.max(0, s.value), 0) || 1;
-  return h("div",
-    h("div.stat-head", h("b", title), note ? h("small", note) : null),
-    big !== undefined ? h("div.stat-big", big) : null,
-    segments.length ? h("div.segbar", { role: "img", "aria-label": segments.map((s) => `${s.label} ${s.value}`).join(", ") },
-      segments.map((s, i) => h("span", { style: { flexBasis: `${(Math.max(0, s.value) / total) * 100}%`, background: s.color || COLORS[i % COLORS.length], borderRight: "1.5px solid #fff" } }))) : null,
-    segments.length ? h("div.legend", segments.map((s, i) => h("div", h("small", s.label), h("b", h("i", { style: { background: s.color || COLORS[i % COLORS.length] } }), s.display ?? s.value)))) : null,
-    footnote ? h("p", { style: { fontWeight: 600, fontSize: "13.5px", margin: "14px 0 0" } }, footnote) : null,
-    boxed ? h("div.boxed", h("small", boxed.label), h("div.stat-big", boxed.big)) : null,
-  );
-}
+const lead = (text) => h("p.lead", text);
 
 function sw(checked, onchange, label, disabled = false) {
   const b = h("button.switch", { role: "switch", "aria-checked": String(!!checked), "aria-label": label, disabled });
@@ -34,15 +22,14 @@ function sw(checked, onchange, label, disabled = false) {
   b.addEventListener("click", async () => {
     if (busy) return; // ignore clicks while the previous change is still being saved
     const before = b.getAttribute("aria-checked") === "true";
-    const v = !before;
     busy = true;
     b.setAttribute("aria-busy", "true");
-    b.setAttribute("aria-checked", String(v));
+    b.setAttribute("aria-checked", String(!before));
     try {
-      await onchange(v);
+      await onchange(!before);
     } catch (e) {
       b.setAttribute("aria-checked", String(before)); // show the real state again
-      toast(e?.message || t("saveFailed", "Couldn't save that change"), "err");
+      showError(e);
     } finally {
       busy = false;
       b.removeAttribute("aria-busy");
@@ -51,195 +38,198 @@ function sw(checked, onchange, label, disabled = false) {
   return b;
 }
 
-function slider({ label, value, min = 0, max = 100, step = 1, unit = "", disabled = false, onInput, onCommit, code, note }) {
-  const out = h("output", `${value ?? "—"}${unit}`);
-  const inp = h("input", { type: "range", min, max, step, value: value ?? min, disabled, "aria-label": label });
+/** A label with a switch on the right and an optional explanation below. */
+function toggle(label, note, on, save, disabled = false) {
+  return h("div.ctl", h("div.ctl-top", h("label", label), sw(on, save, label, disabled)), note ? h("div.note", note) : null);
+}
+
+function slider({ label, value, min = 0, max = 100, step = 1, unit = "", onInput, onCommit, note }) {
+  const known = value !== null && value !== undefined;
+  const out = h("output", known ? `${value}${unit}` : t("notKnown", "Not known"));
+  const inp = h("input", { type: "range", min, max, step, value: known ? value : Math.round((min + max) / 2), "aria-label": label });
   const paint = () => inp.style.setProperty("--p", `${((inp.value - min) / (max - min || 1)) * 100}%`);
   paint();
   inp.addEventListener("input", () => { out.textContent = `${inp.value}${unit}`; paint(); onInput?.(Number(inp.value)); });
   inp.addEventListener("change", () => onCommit?.(Number(inp.value)));
-  return h("div.ctl", h("div.ctl-top", h("label", label, code ? " " : null, code ? h("span.code", code) : null), out), inp, note ? h("div.note", note) : null);
+  return h("div.ctl", h("div.ctl-top", h("label", label), out), inp, note ? h("div.note", note) : null);
 }
 
-function segmented(labels, value, onpick, disabled = false) {
+/** Choice buttons. If the change fails, the selection goes back to what is really active.
+ *  onpick may return a promise; resolve it to { revertTo: index } to report the real value. */
+function segmented(labels, value, onpick) {
   const wrap = h("div.seg", { role: "group" });
+  let active = value, latest = 0;
+  const mark = (i) => [...wrap.children].forEach((x, n) => x.setAttribute("aria-pressed", String(n === i)));
   labels.forEach((lab, i) => {
-    const b = h("button", { "aria-pressed": String(i === value), disabled }, lab);
-    b.addEventListener("click", () => {
-      for (const x of wrap.children) x.setAttribute("aria-pressed", "false");
-      b.setAttribute("aria-pressed", "true");
-      onpick(i);
+    const b = h("button", { "aria-pressed": String(i === value) }, lab);
+    b.addEventListener("click", async () => {
+      const mine = ++latest;
+      mark(i);
+      b.setAttribute("aria-busy", "true");
+      try {
+        const r = await onpick(i);
+        active = r && typeof r === "object" && "revertTo" in r ? r.revertTo ?? active : i;
+      } catch (e) {
+        showError(e);
+      } finally {
+        b.removeAttribute("aria-busy");
+        if (mine === latest) mark(active); // a newer click decides what is shown
+      }
     });
     wrap.append(b);
   });
   return wrap;
 }
 
-function kv(pairs) {
-  return h("dl.kv", pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").flatMap(([k, v]) => [h("dt", k), h("dd", String(v))]));
-}
+const choice = (label, labels, value, onpick, note) =>
+  h("div.ctl", h("div.ctl-top", h("label", label)), segmented(labels, value, onpick), note ? h("div.note", note) : null);
 
-function warnList(res) {
-  for (const w of res?.warnings || []) toast(w.message, w.level === "info" ? "" : "err", t("heads", "Heads-up"));
-}
+const failed = () => new Error(t("actionFailed", "That didn't work. Please try again."));
 
-// One generic renderer for every brand-neutral control from /controls.
+// ------------------------------------------------------------------ monitor controls
+// Name and one-line help for every control a beginner may want. Controls that are not listed stay hidden.
+const CONTROLS = {
+  contrast: () => [t("c_contrast", "Contrast")],
+  sharpness: () => [t("c_sharpness", "Sharpness")],
+  picture_mode: () => [t("c_picture_mode", "Picture mode")],
+  color_preset: () => [t("c_color_preset", "Color tone")],
+  dynamic_contrast: () => [t("c_dynamic_contrast", "Auto contrast"), t("c_dynamic_contrast_h", "Changes the brightness by itself while you watch. Off is best for most people.")],
+  overdrive: () => [t("c_overdrive", "Sharper motion"), t("c_overdrive_h", "Less blur when things move fast. Normal looks best on most screens. Also called Overdrive.")],
+  adaptive_sync: () => [t("c_adaptive_sync", "Smooth gameplay"), t("c_adaptive_sync_h", "Stops the picture from tearing in games. Also called Adaptive-Sync or FreeSync.")],
+  black_equalizer: () => [t("c_black_equalizer", "See in dark places"), t("c_black_equalizer_h", "Brightens dark corners in games.")],
+  low_latency: () => [t("c_low_latency", "Faster response"), t("c_low_latency_h", "The screen reacts quicker to your mouse and keyboard.")],
+  input: () => [t("c_input", "Input")],
+  volume: () => [t("c_volume", "Volume")],
+  mute: () => [t("c_mute", "Sound")],
+  osd_lock: () => [t("c_osd_lock", "Buttons on the monitor"), t("c_osd_lock_h", "Lock them so nobody changes settings by accident.")],
+  eco_mode: () => [t("c_eco_mode", "Power saving")],
+};
+const LEVEL_WORDS = { Unmuted: "On", Muted: "Off" };
+
 function controlView(ctx, c) {
-  const url = `/api/v1/monitors/${mid(ctx)}/controls/${c.key}`;
-  const disabled = !c.available;
+  const [label, help] = CONTROLS[c.key]();
+  const url = monitorUrl(ctx, `controls/${c.key}`);
   const send = async (value, background = false) => {
-    try {
-      const res = await post(url, { value, background }, { quiet: background });
-      if (!background) warnList(res);
-      if (res.sequenced) toast(t("sequenced", "Applied with a safe firmware sequence"), "ok");
-      return res;
-    } catch (e) { if (background) toast(e.message, "err"); }
+    const res = await post(url, { value, background }, { quiet: true });
+    if (background) return res;
+    for (const w of res.warnings || []) toast(w.message);
+    if (!res.ok) toast(res.message, "err");
+    return res;
   };
-  const label = t("ctl_" + c.key, c.label);
-  const note = [c.note, disabled ? t("notAvailable", "Not reported by this monitor") : ""].filter(Boolean).join(" · ");
+  const unknown = c.reported === false && c.value === null ? t("notReported", "Your monitor doesn't say what this is set to. Pick one to set it.") : "";
+  const note = [help, unknown].filter(Boolean).join(" ");
   if (c.levels) {
-    const labels = (c.labels || c.levels.map(String)).map((x) => t("lvl_" + x, x));
-    return h("div.ctl", h("div.ctl-top", h("label", label, " ", h("span.code", c.code_hex))), segmented(labels, c.value ?? -1, (i) => send(i), disabled), note ? h("div.note", note) : null);
+    const labels = (c.labels || c.levels.map(String)).map((x) => LEVEL_WORDS[x] || x).map((x) => t("lvl_" + x, x));
+    return choice(label, labels, c.value ?? -1, async (i) => {
+      const res = await send(i);
+      return res.ok ? null : { revertTo: res.actual };
+    }, note);
   }
-  if (c.options && Object.keys(c.options).length) {
-    const sel = h("select", { disabled, "aria-label": label },
-      c.value === null || c.value === undefined || c.options[String(c.value)] ? null : h("option", { value: c.value }, `${c.value}`),
-      Object.entries(c.options).map(([k, v]) => h("option", { value: k, selected: String(c.value) === k }, v)));
-    sel.addEventListener("change", () => send(Number(sel.value)));
-    return h("div.ctl", h("div.ctl-top", h("label", label, " ", h("span.code", c.code_hex))), sel, note ? h("div.note", note) : null);
-  }
-  const max = c.scale ? (c.max ?? 100) : (c.maximum || c.max || 100);
-  const push = throttle((v) => send(v, true), 80);
-  return slider({ label, value: c.value, min: c.min ?? 0, max, disabled, code: c.code_hex, note, onInput: push, onCommit: (v) => send(v, true) });
+  if (c.options && Object.keys(c.options).length) return optionView(c, label, note, send);
+  const push = throttle((v) => send(v, true).catch(showError), 80);
+  return slider({ label, value: c.value, min: c.min ?? 0, max: c.scale ? (c.max ?? 100) : (c.maximum || c.max || 100), note, onInput: push, onCommit: push });
 }
 
-async function controlsFor(ctx, groups, keys) {
-  const data = await get(`/api/v1/monitors/${mid(ctx)}/controls`);
-  ctx.state.controls = data;
-  return data.controls.filter((c) => (groups ? groups.includes(c.group) : true) && (!keys || keys.includes(c.key)));
-}
+// The inputs a normal monitor has. Orbit knows many more codes, but picking a wrong one blanks the screen.
+const INPUTS = /^(VGA-1|DVI-1|DisplayPort-[12]|HDMI-[12]|USB-C)/i;
 
-function noDdcHint(ctx) {
-  const m = ctx.state.mon;
-  if (!m || m.ddc_supported) return null;
-  return h("div.empty", m.is_internal ? t("internalHint", "Built-in panels use the system backlight and software color — open Software color below.")
-    : t("ddcHint", "This monitor isn't answering DDC/CI. Enable \"DDC/CI\" in its on-screen menu, then re-detect displays."));
-}
-
-// ================================================================== PICTURE & COLOR
-const picture = {
-  title: "Picture & Color",
-  async render(ctx, host) {
-    const ctl = await controlsFor(ctx, ["picture", "color"]);
-    const gains = ["red_gain", "green_gain", "blue_gain"].map((k) => ctl.find((c) => c.key === k));
-    host.append(h("p.lead", t("pictureLead", "Hardware picture controls go straight to the monitor. Everything else runs through Orbit's software color pipeline, so it works on any screen.")));
-    if (gains.every((g) => g && g.value !== null)) {
-      host.append(statBlock({
-        title: t("whiteBalance", "White balance"), note: `${t("maxEach", "max")} ${gains[0].maximum ?? 100}`,
-        big: gains.map((g) => g.value).join(" / "),
-        segments: [
-          { label: t("red", "Red"), value: gains[0].value, color: "#ff5a4a" },
-          { label: t("green", "Green"), value: gains[1].value, color: "#4fcf6a" },
-          { label: t("blue", "Blue"), value: gains[2].value, color: "#4a8bff" },
-        ],
-        footnote: Math.max(...gains.map((g) => g.value)) - Math.min(...gains.map((g) => g.value)) <= 3 ? t("balanced", "Channels are balanced — neutral white.") : t("tinted", "Channels differ — whites are tinted."),
-      }));
+function optionView(c, label, note, send) {
+  const isInput = c.key === "input";
+  const options = Object.entries(c.options).filter(([k, v]) => !isInput || INPUTS.test(v) || String(c.value) === k);
+  const known = options.some(([k]) => k === String(c.value));
+  const sel = h("select", { "aria-label": label },
+    known ? null : h("option", { value: "", selected: true, disabled: true }, t("pickOne", "Pick one…")),
+    options.map(([k, v]) => h("option", { value: k, selected: String(c.value) === k }, v)));
+  let active = sel.value;
+  sel.addEventListener("change", async () => {
+    const want = sel.value, name = sel.selectedOptions[0].textContent;
+    if (isInput && !confirm(t("inputAsk", "Switch the monitor to {name}? The picture from this PC will disappear from it. To come back, use the input button on the monitor.").replace("{name}", name))) {
+      sel.value = active;
+      return;
     }
-    const hint = noDdcHint(ctx);
-    if (hint) host.append(hint);
-    const pic = ctl.filter((c) => c.group === "picture" && c.key !== "brightness" && c.available);
-    const col = ctl.filter((c) => c.group === "color" && c.available);
-    if (pic.length) host.append(section(t("picture", "Picture"), pic.map((c) => controlView(ctx, c))));
-    if (col.length) host.append(section(t("color", "Color"), col.map((c) => controlView(ctx, c))));
-    host.append(section(t("more", "More"), h("div.list",
-      row("palette", t("softColor", "Software color"), t("softColorSub", "Gamma, temperature, gains — any display"), () => ctx.push("softColor")),
-      row("moon", t("comfort", "Eye comfort"), t("comfortSub", "Low blue light on every brand"), () => ctx.push("comfort")),
-      row("hdr", "HDR", t("hdrSub", "HDR switch and SDR content brightness"), () => ctx.push("hdr")),
-      row("gpu", t("gpuColor", "GPU color"), t("gpuColorSub", "Digital vibrance and hue"), () => ctx.push("gpuColor")),
-      row("heart", t("health", "Color pipeline health"), t("healthSub", "Find stacked filters and conflicts"), () => ctx.push("health")),
-    )));
-  },
-};
-
-const softColor = {
-  title: "Software color",
-  async render(ctx, host) {
-    let lut = await get(`/api/v1/monitors/${mid(ctx)}/lut`);
-    host.append(h("p.lead", t("softLead", "A 256-step gamma ramp applied by the operating system. Works on laptops, TVs and monitors without DDC/CI.")));
-    const curve = h("canvas.curve", { width: 600, height: 150, "aria-label": t("curve", "Transfer curve preview") });
-    const draw = () => {
-      const g = curve.getContext("2d"), W = curve.width, H = curve.height;
-      g.clearRect(0, 0, W, H);
-      g.strokeStyle = "rgba(255,255,255,.08)";
-      for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo((W * i) / 4, 0); g.lineTo((W * i) / 4, H); g.stroke(); g.beginPath(); g.moveTo(0, (H * i) / 4); g.lineTo(W, (H * i) / 4); g.stroke(); }
-      const k = kelvin(lut.color_temp_k), blue = lut.blue_light_filter / 100;
-      const gains = [lut.red_gain * k[0], lut.green_gain * k[1] * (1 - 0.12 * blue), lut.blue_gain * k[2] * (1 - 0.55 * blue)];
-      ["#ff5a4a", "#4fcf6a", "#4a8bff"].forEach((col, ch) => {
-        g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath();
-        for (let i = 0; i <= 64; i++) {
-          let x = i / 64;
-          if (lut.enabled) {
-            const lift = (lut.black_boost / 100) * 0.22;
-            x = Math.min(1, x + lift * (1 - x) * (1 - x));
-            x = Math.pow(x, 1 / lut.gamma);
-            x = (x - 0.5) * (1 + (lut.contrast - 50) / 80) + 0.5;
-            x = Math.max(0, Math.min(1, x * gains[ch] * (lut.brightness / 100)));
-          }
-          const px = (i / 64) * W, py = H - x * H;
-          i ? g.lineTo(px, py) : g.moveTo(px, py);
-        }
-        g.stroke();
-      });
-    };
-    const apply = throttle(() => post(`/api/v1/monitors/${mid(ctx)}/lut?async=true`, lut, { quiet: true }).catch((e) => toast(e.message, "err")), 90);
-    const field = (key, label, min, max, step = 1, unit = "") => slider({
-      label, value: lut[key], min, max, step, unit,
-      onInput: (v) => { lut[key] = v; lut.enabled = true; enable.setAttribute("aria-checked", "true"); draw(); apply(); },
-    });
-    const enable = sw(lut.enabled, async (v) => { lut.enabled = v; draw(); await post(`/api/v1/monitors/${mid(ctx)}/lut`, lut); }, t("enable", "Enable"));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("enableSoft", "Software color active")), enable)), curve);
-    host.append(section(t("tone", "Tone"),
-      field("brightness", t("ctl_brightness", "Brightness"), 10, 120, 1, "%"),
-      field("contrast", t("ctl_contrast", "Contrast"), 0, 100),
-      field("gamma", t("ctl_gamma", "Gamma"), 0.4, 2.8, 0.05),
-      field("black_boost", t("shadowLift", "Shadow lift"), 0, 100)));
-    host.append(section(t("color", "Color"),
-      field("color_temp_k", t("temperature", "Temperature"), 1900, 10000, 100, "K"),
-      field("blue_light_filter", t("blueFilter", "Blue-light filter"), 0, 100, 1, "%"),
-      h("div.grid3",
-        field("red_gain", t("red", "Red"), 0.2, 1.5, 0.01),
-        field("green_gain", t("green", "Green"), 0.2, 1.5, 0.01),
-        field("blue_gain", t("blue", "Blue"), 0.2, 1.5, 0.01))));
-    host.append(h("div.btns",
-      h("button.btn.ghost", { onclick: async () => { await post(`/api/v1/monitors/${mid(ctx)}/lut/reset`); toast(t("resetDone", "Reset"), "ok"); ctx.rerender(); } }, t("resetIdentity", "Reset to neutral"))));
-    requestAnimationFrame(draw);
-  },
-};
-
-function kelvin(K) {
-  const k = Math.max(1000, Math.min(12000, K)) / 100;
-  const f = (v) => Math.max(0, Math.min(255, v));
-  let r, g, b;
-  if (k <= 66) { r = 255; g = 99.47 * Math.log(k) - 161.12; b = k <= 19 ? 0 : 138.52 * Math.log(k - 10) - 305.04; }
-  else { r = 329.7 * Math.pow(k - 60, -0.1332); g = 288.12 * Math.pow(k - 60, -0.0755); b = 255; }
-  const r65 = 255, g65 = 99.47 * Math.log(65) - 161.12, b65 = 138.52 * Math.log(55) - 305.04;
-  const v = [f(r) / r65, f(g) / g65, f(b) / b65].map((x) => Math.max(0.25, Math.min(1, x)));
-  const m = Math.max(...v);
-  return v.map((x) => x / m);
+    try {
+      const res = await send(Number(want));
+      active = res.ok ? want : String(res.actual ?? active);
+    } catch (e) { showError(e); }
+    sel.value = active;
+  });
+  return h("div.ctl", h("div.ctl-top", h("label", label)), sel, note ? h("div.note", note) : null);
 }
 
+/** The given controls in the given order, as far as this monitor has them. */
+async function controlsFor(ctx, keys) {
+  // Reading everything takes over a second on real monitors, so show recent values at once
+  // and check for changes (made with the monitor's own buttons) in the background.
+  const url = monitorUrl(ctx, "controls");
+  const data = await get(`${url}?max_age=900`);
+  ctx.recheck(url, data);
+  return keys.map((k) => data.controls.find((c) => c.key === k)).filter((c) => c?.available);
+}
+
+/** Why a page has nothing to show for this screen. */
+function whyEmpty(ctx) {
+  const m = ctx.state.mon;
+  if (m?.is_internal) return h("div.empty", t("laptopHint", "This is your laptop's own screen. These settings are for other monitors."));
+  if (m && !m.ddc_supported) {
+    return h("div.empty", h("p", t("noReachHint", "Orbit can't reach this monitor's settings. Open the menu with the buttons on the monitor, turn on DDC/CI, then try again.")),
+      h("button.btn", { onclick: async () => { await ctx.loadMonitors(true); ctx.rerender(); } }, t("tryAgain", "Try again")));
+  }
+  return h("div.empty", t("nothingHere", "This monitor has nothing to change here."));
+}
+
+const LEVELS = () => ["Off", "Low", "Medium", "High", "Max"].map((x) => t("lvl_" + x, x));
+// Warmth is shown as 0-100%; the screen works in kelvin, where lower means warmer.
+const toWarmth = (kelvin) => Math.round((6500 - Math.max(2700, Math.min(6500, kelvin))) / 38);
+const toKelvin = (warmth) => Math.round((6500 - warmth * 38) / 50) * 50;
+
+// ================================================================== EYE COMFORT
 const comfort = {
   title: "Eye comfort",
   async render(ctx, host) {
-    host.append(h("p.lead", t("comfortLead", "Orbit uses the monitor's own low-blue-light mode when its vendor pack knows it, and a software tint on everything else.")));
-    let level = 0, temp = 6500;
-    const apply = debounce(async () => {
-      const r = await post(`/api/v1/monitors/${mid(ctx)}/comfort`, { level, color_temp_k: temp });
-      toast(r.method === "hardware" ? t("comfortHw", "Monitor's hardware filter set") : t("comfortSw", "Software tint applied"), r.ok ? "ok" : "err");
-    }, 250);
-    host.append(section(t("level", "Level"), segmented([t("lvl_Off", "Off"), t("lvl_Low", "Low"), t("lvl_Medium", "Medium"), t("lvl_High", "High"), t("lvl_Max", "Max")], 0, (i) => { level = i; apply(); })));
-    host.append(slider({ label: t("temperature", "Temperature"), value: temp, min: 2700, max: 6500, step: 100, unit: "K", onCommit: (v) => { temp = v; apply(); } }));
-    host.append(h("div.note", { style: { marginTop: "10px", color: "#6b6468", fontSize: "13px" } }, t("comfortTip", "Tip: Profiles & Automation → Schedule changes this automatically at sunset.")));
+    host.append(lead(t("comfortLead", "Makes the screen warmer and easier on your eyes, especially at night.")));
+    const [data, lut] = await Promise.all([
+      get(monitorUrl(ctx, "controls?max_age=900"), { quiet: true }).catch(() => null),
+      get(monitorUrl(ctx, "lut"), { quiet: true }).catch(() => null)]);
+    const hw = data?.controls.find((c) => c.key === "low_blue_light" && c.available);
+    const level = hw ? hw.value ?? -1 : lut?.enabled ? Math.min(4, Math.round((lut.blue_light_filter || 0) / 15)) : 0;
+    const warmth = lut?.enabled ? toWarmth(lut.color_temp_k) : 0;
+    const send = async (body) => {
+      const r = await post(monitorUrl(ctx, "comfort"), body);
+      if (!r.ok) throw failed();
+    };
+    let now = warmth;
+    host.append(
+      choice(t("blueLight", "Less blue light"), LEVELS(), level, (i) => send({ level: i, color_temp_k: toKelvin(now) }),
+        level === -1 ? t("notReported", "Your monitor doesn't say what this is set to. Pick one to set it.") : ""),
+      slider({ label: t("warmth", "Warmth"), value: warmth, unit: "%", onCommit: (v) => { now = v; send({ level: null, color_temp_k: toKelvin(v) }).catch(showError); } }),
+      h("div.btns", h("button.btn.ghost", { onclick: async () => {
+        await post(monitorUrl(ctx, "color-health/reset"));
+        await send({ level: 0, color_temp_k: 6500 });
+        toast(t("colorsNormal", "Colors are back to normal"), "ok");
+        ctx.rerender();
+      } }, t("normalColors", "Back to normal colors"))),
+      section(null, h("div.list", row("clock", t("schedule", "Day and night"), t("scheduleSub", "Change brightness and warmth by itself"), () => ctx.push("schedule")))));
+  },
+};
+
+// ================================================================== PICTURE
+const picture = {
+  title: "Picture",
+  async render(ctx, host) {
+    const [list, gpu] = await Promise.all([
+      controlsFor(ctx, ["picture_mode", "contrast", "sharpness", "color_preset", "dynamic_contrast"]),
+      get(monitorUrl(ctx, "gpu-color"), { quiet: true }).catch(() => null)]);
+    if (list.length) host.append(...list.map((c) => controlView(ctx, c)));
+    if (gpu?.attached) {
+      const send = throttle((v) => post(monitorUrl(ctx, "gpu-color"), { vibrance: v }, { quiet: true }).catch(showError), 100);
+      host.append(slider({ label: t("vibrance", "Color strength"), value: gpu.digital_vibrance, onInput: send, note: t("vibranceNote", "50 is normal. Higher makes colors stronger.") }));
+    }
+    if (!list.length && !gpu?.attached) host.append(whyEmpty(ctx));
+    host.append(section(t("more", "More"), h("div.list",
+      row("moon", t("comfort", "Eye comfort"), t("comfortSub", "Warmer colors for the evening"), () => ctx.push("comfort")),
+      row("monitor", t("displayMode", "Screen size and smoothness"), t("displayModeSub", "Resolution and refresh rate"), () => ctx.push("modes")),
+      ctx.state.mon?.hdr_supported ? row("sun", "HDR", t("hdrSub", "Brighter highlights in movies and games"), () => ctx.push("hdr")) : null,
+      ctx.state.mon?.is_internal ? null : row("power", t("monitorPage", "Input, sound and power"), t("monitorPageSub", "Switch input, volume, screen off, reset"), () => ctx.push("monitor")))));
   },
 };
 
@@ -247,148 +237,104 @@ const hdr = {
   title: "HDR",
   async render(ctx, host) {
     const m = ctx.state.mon;
-    const sdr = await get(`/api/v1/monitors/${mid(ctx)}/sdr-brightness`).catch(() => null);
-    host.append(statBlock({ title: t("sdrWhite", "SDR content white"), note: m.hdr_supported ? t("hdrCapable", "HDR capable") : t("hdrNotCapable", "HDR not reported"),
-      big: sdr ? `${Math.round(sdr.nits)} nits` : "—" }));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("hdrSwitch", "High dynamic range")),
-      sw(m.hdr_enabled, async (v) => {
-        const r = await post(`/api/v1/monitors/${mid(ctx)}/hdr`, { enabled: v });
-        toast(r.message, r.ok ? "ok" : "err");
-        await ctx.loadMonitors(true);
-      }, "HDR", !m.hdr_supported))));
-    if (sdr?.supported !== false) {
-      host.append(slider({ label: t("sdrBrightness", "SDR content brightness"), value: sdr?.level_pct ?? 0, unit: "%",
-        onCommit: async (v) => { const r = await post(`/api/v1/monitors/${mid(ctx)}/sdr-brightness`, { value: v }); toast(r.message, r.ok ? "ok" : "err"); } }));
-    }
-    host.append(h("div.note", { style: { marginTop: "10px", color: "#6b6468", fontSize: "13px" } }, t("hdrNote", "HDR switching and SDR white level are available on Windows 10/11. Other systems manage HDR in their display settings.")));
-  },
-};
-
-const gpuColor = {
-  title: "GPU color",
-  async render(ctx, host) {
-    const c = await get(`/api/v1/monitors/${mid(ctx)}/gpu-color`);
-    if (!c.attached) {
-      host.append(h("div.empty", t("gpuNo", "GPU-level vibrance needs an NVIDIA GPU driving this display on Windows. Use Software color for the same effect everywhere.")));
-      return;
-    }
-    const send = throttle((body) => post(`/api/v1/monitors/${mid(ctx)}/gpu-color`, body, { quiet: true }), 100);
-    host.append(slider({ label: t("vibrance", "Digital vibrance"), value: c.digital_vibrance, onInput: (v) => send({ vibrance: v }) }));
-    host.append(slider({ label: t("hue", "Hue"), value: c.hue_angle, min: 0, max: 359, unit: "°", onInput: (v) => send({ hue: v }) }));
-    host.append(h("div.btns", h("button.btn.ghost", { onclick: async () => { await post(`/api/v1/monitors/${mid(ctx)}/gpu-color`, { vibrance: 50, hue: 0 }); ctx.rerender(); } }, t("neutral", "Neutral"))));
-  },
-};
-
-const health = {
-  title: "Color pipeline health",
-  async render(ctx, host) {
-    const r = await get(`/api/v1/monitors/${mid(ctx)}/color-health`);
-    const badge = r.status === "healthy" ? "ok" : r.status === "warning" ? "warn" : "bad";
-    host.append(h("div.stat-head", h("b", t("status", "Status")), h("span.badge." + badge, t("st_" + r.status, r.status))));
-    host.append(kv([
-      ["HDR", r.hdr_enabled ? t("on", "On") : t("off", "Off")],
-      [t("acm", "Auto color management"), r.auto_color_management ? t("on", "On") : t("off", "Off")],
-      [t("nightLight", "Night light"), r.night_light ? t("on", "On") : t("off", "Off")],
-      [t("softColor", "Software color"), r.software_lut ? t("on", "On") : t("off", "Off")],
-      [t("icc", "ICC profile"), r.icc_profile || "—"],
-      [t("gpuColor", "GPU color"), r.gpu_color_attached ? `${r.gpu_vibrance} / ${r.gpu_hue}°` : "—"],
-    ]));
-    if (r.conflicts.length) host.append(section(t("conflicts", "Conflicts"), r.conflicts.map((c) => h("div.ctl", h("div.warn", c)))));
-    if (r.recommendations.length) host.append(section(t("recommendations", "Recommendations"), r.recommendations.map((c) => h("div.ctl", h("div.note", c)))));
-    host.append(h("div.btns", h("button.btn", { onclick: async () => { await post(`/api/v1/monitors/${mid(ctx)}/color-health/reset`); toast(t("resetDone", "Reset"), "ok"); ctx.rerender(); } }, t("resetPipeline", "Reset color pipeline"))));
-  },
-};
-
-// ================================================================== GAMING & MOTION
-const gaming = {
-  title: "Gaming & Motion",
-  async render(ctx, host) {
-    const ctl = await controlsFor(ctx, ["gaming", "comfort"]);
-    const m = ctx.state.mon;
-    host.append(statBlock({
-      title: t("motion", "Motion"), note: m.connection,
-      big: `${Math.round(m.refresh_hz)} Hz`,
-      segments: [
-        { label: t("frameTime", "Frame time"), value: 1000 / m.refresh_hz, display: `${(1000 / m.refresh_hz).toFixed(2)} ms` },
-        { label: t("persistence", "Pixel response budget"), value: 1000 / m.refresh_hz / 2, display: `${(500 / m.refresh_hz).toFixed(2)} ms` },
-      ],
+    host.append(toggle("HDR", t("hdrNote", "Use it for HDR movies and games. Normal apps may look better with HDR off."), m.hdr_enabled, async (v) => {
+      const r = await post(monitorUrl(ctx, "hdr"), { enabled: v });
+      if (!r.ok) throw new Error(t("hdrFailed", "Windows couldn't change HDR for this screen."));
+      await ctx.loadMonitors(true);
+      ctx.rerender();
     }));
-    const hint = noDdcHint(ctx);
-    if (hint) host.append(hint);
-    const avail = ctl.filter((c) => c.available);
-    if (avail.length) host.append(section(t("gaming", "Gaming"), avail.map((c) => controlView(ctx, c))));
-    else if (m.ddc_supported) host.append(h("div.empty", t("noGamingPack", "No gaming registers are mapped for this brand yet. Scan registers in Studio → Register lab and save a vendor pack.")));
-    host.append(section(t("more", "More"), h("div.list",
-      row("motion", t("motionLab", "Motion lab"), t("motionLabSub", "Pursuit, ghosting, banding, dead pixels, VRR"), () => ctx.push("motionLab")),
-      row("monitor", t("displayMode", "Resolution & refresh"), t("displayModeSub", "With a 10-second safety revert"), () => ctx.push("modes")),
-      row("target", t("crosshair", "Crosshair"), t("crosshairSub", "Click-through software crosshair"), () => ctx.push("crosshair")),
-      row("input", t("inputAudio", "Input, audio & KVM"), t("inputAudioSub", "Switch sources, mute, dim the laptop"), () => ctx.push("inputAudio")),
-      row("power", t("osdPower", "OSD & power"), t("osdPowerSub", "Button lock, OSD language, standby"), () => ctx.push("osdPower")),
-    )));
-  },
-};
-
-const motionLab = {
-  title: "Motion lab",
-  render(ctx, host) {
-    host.append(h("p.lead", t("labLead", "Full-screen tests run on the display this window is on. Press Esc to exit.")));
-    const tests = [
-      ["pursuit", "motion", t("labPursuit", "Pursuit camera"), t("labPursuitSub", "Track the moving object to judge blur and overdrive")],
-      ["ghosting", "layers", t("labGhost", "Ghosting & overshoot"), t("labGhostSub", "Bright and dark bars across grey backgrounds")],
-      ["frametime", "clock", t("labFrame", "Frame pacing"), t("labFrameSub", "Live FPS and frame-time graph")],
-      ["vrr", "bolt", t("labVrr", "VRR flicker stress"), t("labVrrSub", "Oscillating load to reveal VRR flicker")],
-      ["pixels", "chip", t("labPixels", "Dead pixels & uniformity"), t("labPixelsSub", "Solid fields — click to cycle")],
-      ["banding", "palette", t("labBanding", "Gradient banding"), t("labBandingSub", "8-bit ramps and gamma 2.2 checker")],
-    ];
-    host.append(h("div.list", tests.map(([k, ic, a, b]) => row(ic, a, b, () => { ctx.close(); openLab(k, ctx.state.mon); }))));
+    if (!m.hdr_enabled) return;
+    const sdr = await get(monitorUrl(ctx, "sdr-brightness")).catch(() => null);
+    if (sdr) {
+      host.append(slider({ label: t("sdrBrightness", "Brightness of normal apps"), value: sdr.level_pct, unit: "%",
+        onCommit: (v) => post(monitorUrl(ctx, "sdr-brightness"), { value: v }).then((r) => { if (!r.ok) throw failed(); }).catch(showError) }));
+    }
   },
 };
 
 const modes = {
-  title: "Resolution & refresh",
+  title: "Screen size and smoothness", key: "displayMode",
   async render(ctx, host) {
     const m = ctx.state.mon;
-    const { modes } = await get(`/api/v1/monitors/${mid(ctx)}/modes`);
-    if (!modes.length) {
-      host.append(h("div.empty", t("modesNA", "This platform doesn't expose display modes to Orbit (for example a Wayland session).")));
-      return;
-    }
+    const { modes: all } = await get(monitorUrl(ctx, "modes"));
+    if (!all.length) return host.append(h("div.empty", t("modesNA", "Use your system's display settings to change this.")));
     const byRes = new Map();
-    for (const md of modes) {
-      const key = `${md.width}×${md.height}`;
-      if (!byRes.has(key)) byRes.set(key, []);
-      byRes.get(key).push(md);
+    for (const md of all) {
+      const key = `${md.width} × ${md.height}`;
+      if (!byRes.has(key)) byRes.set(key, new Set());
+      byRes.get(key).add(md.refresh_rate);
     }
-    let res = `${m.width}×${m.height}`;
-    if (!byRes.has(res)) res = byRes.keys().next().value;
-    const resSel = h("select", { "aria-label": t("resolution", "Resolution") }, [...byRes.keys()].map((k) => h("option", { value: k, selected: k === res }, k)));
-    const hzWrap = h("div");
-    let hz = Math.round(m.refresh_hz), orient = 0;
-    const paintHz = () => {
-      const rates = [...new Set(byRes.get(resSel.value).map((x) => x.refresh_rate))].sort((a, b) => b - a);
+    const now = `${m.width} × ${m.height}`;
+    const res = byRes.has(now) ? now : byRes.keys().next().value;
+    const sel = h("select", { "aria-label": t("resolution", "Resolution") }, [...byRes.keys()].map((k) => h("option", { value: k, selected: k === res }, k === now ? `${k} (${t("current", "now")})` : k)));
+    const hzBox = h("div");
+    let hz = Math.round(m.refresh_hz);
+    const paint = () => {
+      const rates = [...byRes.get(sel.value)].sort((a, b) => b - a);
       if (!rates.includes(hz)) hz = rates[0];
-      hzWrap.replaceChildren(segmented(rates.map((r) => `${r} Hz`), rates.indexOf(hz), (i) => { hz = rates[i]; }));
+      hzBox.replaceChildren(segmented(rates.map((r) => `${r} Hz`), rates.indexOf(hz), (i) => { hz = rates[i]; }));
     };
-    resSel.addEventListener("change", paintHz);
-    paintHz();
-    host.append(section(t("resolution", "Resolution"), resSel), section(t("refresh", "Refresh rate"), hzWrap),
-      section(t("orientation", "Orientation"), segmented(["0°", "90°", "180°", "270°"], 0, (i) => { orient = i; })));
-    host.append(h("div.btns",
-      h("button.btn", { onclick: async () => {
-        const [w, hh] = resSel.value.split("×").map(Number);
-        const r = await post(`/api/v1/monitors/${mid(ctx)}/mode`, { width: w, height: hh, refresh_rate: hz, orientation: orient, safety_timeout: 10 });
-        toast(r.message, r.ok ? "ok" : "err");
-        if (r.safety) (await import("./app.js")).showSafety(r.safety);
+    sel.addEventListener("change", paint);
+    paint();
+    const { showSafety } = await import("./app.js");
+    host.append(
+      section(t("resolution", "Resolution"), sel, h("div.note.after", t("resolutionNote", "The highest one is the sharpest."))),
+      section(t("refresh", "Smoothness"), hzBox, h("div.note.after", t("refreshNote", "A higher number makes motion smoother."))),
+      h("div.btns", h("button.btn", { onclick: async () => {
+        const [width, height] = sel.value.split(" × ").map(Number);
+        const asked = performance.now();
+        const r = await post(monitorUrl(ctx, "mode"), { width, height, refresh_rate: hz, safety_timeout: 10 });
+        if (!r.ok) throw new Error(t("modeFailed", "This screen didn't accept that. Nothing was changed."));
+        if (r.safety) showSafety(r.safety, asked, ctx.rerender);
         await ctx.loadMonitors(true);
-      } }, t("applySafely", "Apply with safety timer")),
-      h("button.btn.ghost", { onclick: async () => { const r = await post(`/api/v1/monitors/${mid(ctx)}/native-max`); toast(r.message, r.ok ? "ok" : "err"); await ctx.loadMonitors(true); ctx.rerender(); } }, t("nativeMax", "Native + max refresh"))));
+      } }, t("apply", "Apply"))),
+      h("div.note.after", t("modeSafe", "If the picture disappears, just wait 10 seconds. Orbit goes back by itself.")));
+  },
+};
+
+const monitor = {
+  title: "Input, sound and power", key: "monitorPage",
+  async render(ctx, host) {
+    const list = await controlsFor(ctx, ["input", "volume", "mute", "eco_mode", "osd_lock"]);
+    if (!list.length) return host.append(whyEmpty(ctx));
+    host.append(...list.map((c) => controlView(ctx, c)));
+    const reset = async (scope, ask) => {
+      if (!confirm(ask)) return;
+      const r = await post(monitorUrl(ctx, "reset"), { scope, confirm: true });
+      // The monitor itself has to take it; Orbit's own part always works.
+      if (!r.actions?.includes(scope === "all" ? "factory_reset_0x04" : "picture_defaults")) throw new Error(t("resetFailed", "The monitor didn't accept the reset."));
+      toast(t("resetDone", "Done. The monitor is back to its normal settings."), "ok");
+      ctx.rerender();
+    };
+    host.append(section(t("power", "Power and reset"), h("div.btns",
+      h("button.btn.ghost", { onclick: async () => {
+        if (confirm(t("screenOffAsk", "Turn this screen off? Move the mouse or press a key to wake it."))) {
+          const r = await post(monitorUrl(ctx, "controls/power"), { value: 4, confirm: true });
+          if (!r.ok) throw new Error(r.message);
+        }
+      } }, t("screenOff", "Turn screen off")),
+      h("button.btn.ghost", { onclick: () => reset("picture", t("resetPictureAsk", "Set brightness, contrast and colors back to normal?")) }, t("resetPicture", "Reset picture")),
+      h("button.btn.danger", { onclick: () => reset("all", t("resetAllAsk", "Erase every setting saved in this monitor, including its own menu settings? This can't be undone.")) }, t("resetAll", "Reset everything")))));
+  },
+};
+
+// ================================================================== GAMING
+const gaming = {
+  title: "Gaming",
+  async render(ctx, host) {
+    const list = await controlsFor(ctx, ["adaptive_sync", "overdrive", "low_latency", "black_equalizer"]);
+    host.append(...(list.length ? list.map((c) => controlView(ctx, c)) : [whyEmpty(ctx)]));
+    host.append(section(t("more", "More"), h("div.list",
+      row("motion", t("displayMode", "Screen size and smoothness"), `${t("nowAt", "Now")}: ${Math.round(ctx.state.mon?.refresh_hz || 0)} Hz`, () => ctx.push("modes")),
+      row("target", t("crosshair", "Crosshair"), t("crosshairSub", "Always in the middle of your main screen"), () => ctx.push("crosshair")),
+      row("layers", t("appRules", "Games and apps"), t("appRulesSub", "Use a look by itself when a game opens"), () => ctx.push("appRules")))));
   },
 };
 
 const crosshair = {
   title: "Crosshair",
   async render(ctx, host) {
-    let c = await get("/api/v1/crosshair");
+    const c = await get("/api/v1/crosshair");
     const prev = h("div.cross-preview");
     const draw = () => {
       const s = c.size * 2 + 20;
@@ -396,32 +342,28 @@ const crosshair = {
       drawCrosshair(cv.getContext("2d"), c, s, s);
       prev.replaceChildren(cv);
     };
-    const save = debounce(async () => { c = await post("/api/v1/crosshair", c, { quiet: true }); }, 150);
-    const upd = (k) => (v) => { c[k] = v; draw(); save(); };
-    host.append(h("p.lead", t("crossLead", "A click-through crosshair drawn by Orbit's desktop overlay — works on every monitor, independent of hardware aim points.")));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("showCrosshair", "Show crosshair")), sw(c.enabled, upd("enabled"), t("showCrosshair", "Show crosshair")))), prev);
-    const styles = ["cross", "dot", "circle", "t", "x"];
-    host.append(section(t("style", "Style"), segmented(styles.map((s) => t("cs_" + s, s)), styles.indexOf(c.style), (i) => upd("style")(styles[i]))));
-    const color = h("input", { type: "color", value: c.color, "aria-label": t("colorPick", "Color"), style: { width: "64px", height: "36px", padding: 0, border: 0, background: "none" } });
-    color.addEventListener("input", () => upd("color")(color.value));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("colorPick", "Color")), color)));
-    host.append(slider({ label: t("size", "Size"), value: c.size, min: 6, max: 128, onInput: upd("size") }),
-      slider({ label: t("thickness", "Thickness"), value: c.thickness, min: 1, max: 16, onInput: upd("thickness") }),
-      slider({ label: t("gap", "Gap"), value: c.gap, min: 0, max: 40, onInput: upd("gap") }),
-      slider({ label: t("opacity", "Opacity"), value: Math.round(c.opacity * 100), min: 10, max: 100, unit: "%", onInput: (v) => upd("opacity")(v / 100) }));
+    const save = debounce(() => post("/api/v1/crosshair", c, { quiet: true }).catch(showError), 150);
+    const set = (k) => (v) => { c[k] = v; draw(); save(); };
+    const styles = ["cross", "dot", "circle", "x"];
+    const names = [t("cs_cross", "Cross"), t("cs_dot", "Dot"), t("cs_circle", "Circle"), t("cs_x", "X")];
+    const color = h("input.color", { type: "color", value: c.color, "aria-label": t("color", "Color") });
+    color.addEventListener("input", () => set("color")(color.value));
+    host.append(toggle(t("showCrosshair", "Show crosshair"), "", c.enabled, set("enabled")), prev,
+      choice(t("shape", "Shape"), names, styles.indexOf(c.style), (i) => set("style")(styles[i])),
+      h("div.ctl", h("div.ctl-top", h("label", t("color", "Color")), color)),
+      slider({ label: t("size", "Size"), value: c.size, min: 6, max: 128, onInput: set("size") }),
+      slider({ label: t("thickness", "Thickness"), value: c.thickness, min: 1, max: 16, onInput: set("thickness") }),
+      slider({ label: t("gap", "Space in the middle"), value: c.gap, min: 0, max: 40, onInput: set("gap") }));
     draw();
   },
 };
 
-export function drawCrosshair(g, c, cx, cy) {
-  g.save();
+function drawCrosshair(g, c, cx, cy) {
   g.scale(2, 2);
   g.globalAlpha = c.opacity;
   g.strokeStyle = g.fillStyle = c.color;
   g.lineWidth = c.thickness;
   g.lineCap = "round";
-  g.shadowColor = "rgba(0,0,0,.6)";
-  g.shadowBlur = 2;
   const x = cx / 2, y = cy / 2, s = c.size / 2, gap = c.gap / 2;
   const line = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
   if (c.style === "cross" || c.style === "t") {
@@ -435,610 +377,298 @@ export function drawCrosshair(g, c, cx, cy) {
     g.beginPath(); g.arc(x, y, s / 2 + gap, 0, Math.PI * 2); g.stroke();
   }
   if (c.dot || c.style === "dot") { g.beginPath(); g.arc(x, y, Math.max(1, c.thickness * 0.9), 0, Math.PI * 2); g.fill(); }
-  g.restore();
 }
 
-const inputAudio = {
-  title: "Input, audio & KVM",
-  async render(ctx, host) {
-    const ctl = await controlsFor(ctx, ["input", "audio"]);
-    const hint = noDdcHint(ctx);
-    if (hint) host.append(hint);
-    for (const c of ctl.filter((x) => x.available)) host.append(controlView(ctx, c));
-    let src = "hdmi1", mute = false, dim = 20;
-    const sources = [["dp1", "DisplayPort 1"], ["dp2", "DisplayPort 2"], ["hdmi1", "HDMI 1"], ["hdmi2", "HDMI 2"], ["usbc", "USB-C"], ["vga", "VGA"]];
-    const sel = h("select", { "aria-label": t("kvmTarget", "Switch to") }, sources.map(([k, v]) => h("option", { value: k, selected: k === src }, v)));
-    sel.addEventListener("change", () => (src = sel.value));
-    host.append(section(t("kvm", "KVM switch"),
-      h("p.lead", t("kvmLead", "Switch the monitor to another computer in one step, optionally muting it and dimming this laptop's screen.")),
-      sel,
-      h("div.ctl", h("div.ctl-top", h("label", t("muteToo", "Mute monitor speakers")), sw(mute, (v) => (mute = v), t("muteToo", "Mute")))),
-      slider({ label: t("dimLaptop", "Dim built-in screen to"), value: dim, unit: "%", onInput: (v) => (dim = v) }),
-      h("div.btns", h("button.btn", { onclick: async () => {
-        const r = await post(`/api/v1/monitors/${mid(ctx)}/kvm`, { input_source: src, mute_audio: mute, dim_internal_pct: dim });
-        toast(`${r.input_label}: ${r.ddc_message}`, r.ok ? "ok" : "err");
-      } }, t("switchNow", "Switch now")))));
-  },
+// ================================================================== LOOKS
+// The built-in looks keep their stored names (rules and shortcuts refer to them) and get friendly ones here.
+const LOOKS = {
+  "Native Max Refresh": () => [t("look_smooth", "Smoothest"), t("look_smooth_h", "The highest smoothness your screen can do")],
+  Competitive: () => [t("look_game", "Gaming"), t("look_game_h", "Fast and clear")],
+  Cinema: () => [t("look_movie", "Movies"), t("look_movie_h", "Soft, natural colors")],
+  Reading: () => [t("look_read", "Reading"), t("look_read_h", "Easy on the eyes")],
+  "Creator sRGB": () => [t("look_true", "True colors"), t("look_true_h", "For photos and design")],
+  Night: () => [t("look_night", "Night"), t("look_night_h", "Dim and warm")],
 };
+const lookName = (name) => LOOKS[name]?.()[0] || name;
 
-const osdPower = {
-  title: "OSD & power",
-  async render(ctx, host) {
-    const ctl = await controlsFor(ctx, ["osd", "power"]);
-    const hint = noDdcHint(ctx);
-    if (hint) host.append(hint);
-    for (const c of ctl.filter((x) => x.available && x.key !== "power")) host.append(controlView(ctx, c));
-    host.append(section(t("power", "Power"), h("div.btns",
-      h("button.btn.ghost", { onclick: async () => { if (confirmBox(t("screenOffQ", "Turn this monitor's panel off? Move the mouse or press a key to wake it."))) await post(`/api/v1/monitors/${mid(ctx)}/controls/power`, { value: 4, confirm: true }); } }, t("screenOff", "Turn panel off")),
-      h("button.btn.ghost", { onclick: async () => { const r = await post(`/api/v1/monitors/${mid(ctx)}/save`); toast(r.message, r.ok ? "ok" : "err"); } }, t("saveNvram", "Save to monitor memory")))));
-    host.append(section(t("resets", "Resets"), h("div.btns",
-      ["picture", "gaming", "display"].map((s) => h("button.btn.ghost", { onclick: async () => { const r = await post(`/api/v1/monitors/${mid(ctx)}/reset`, { scope: s }); toast(r.actions.join(", ") || t("nothing", "Nothing to reset"), "ok"); } }, t("reset_" + s, `Reset ${s}`))),
-      h("button.btn.danger", { onclick: async () => { if (confirmBox(t("factoryQ", "Factory-reset this monitor? Every OSD setting returns to defaults."))) { const r = await post(`/api/v1/monitors/${mid(ctx)}/reset`, { scope: "all", confirm: true }); toast(r.actions.join(", "), "ok"); } } }, t("factory", "Factory reset")))));
-  },
-};
-
-function confirmBox(msg) {
-  // Native confirm keeps this dependency-free; used only for destructive actions.
-  return window.confirm(msg);
-}
-
-// ================================================================== PROFILES & AUTOMATION
 const profiles = {
-  title: "Profiles & Automation",
+  title: "Looks", key: "looks",
   wide: true,
   async render(ctx, host) {
-    const { profiles } = await get("/api/v1/profiles");
-    host.append(h("p.lead", t("profilesLead", "Profiles speak in brand-neutral terms (overdrive, low blue light…), so one look works on Acer, Dell, LG, Samsung and anything else. Unsupported parts fall back to software.")));
-    const applyTo = h("select", { "aria-label": t("applyTo", "Apply to"), style: { maxWidth: "260px" } },
-      h("option", { value: ctx.state.mon?.monitor_id }, `${t("thisDisplay", "This display")} · ${ctx.state.mon?.friendly_name || ""}`),
-      h("option", { value: "all" }, t("allDisplays", "All displays")));
-    host.append(h("div.btns", { style: { margin: "0 0 14px" } }, applyTo,
-      h("button.btn", { onclick: () => ctx.push("saveProfile") }, t("saveCurrent", "Save current look")),
-      h("button.btn.ghost", { onclick: () => ctx.push("importProfile") }, t("import", "Import"))));
-    host.append(h("div.tiles", profiles.map((p) => h("div.tile", { style: { "--c": p.accent } },
-      h("div", h("b", p.name), h("small", p.description)),
-      h("div.tile-foot",
-        h("button.chip", { onclick: async () => {
-          const r = await post(`/api/v1/profiles/${enc(p.name)}/apply`, { monitor_id: applyTo.value });
-          const list = r.monitors || [r];
-          const skipped = list.flatMap((x) => x.skipped || []);
-          toast(skipped.length ? `${t("appliedWithSkips", "Applied; skipped")} ${skipped.length}` : t("applied", "Applied"), "ok", p.name);
-          ctx.refreshAll();
-        } }, t("apply", "Apply")),
-        h("button.mini-btn", { "aria-label": t("export", "Export"), onclick: async () => {
-          const data = await get(`/api/v1/profiles/${enc(p.name)}`);
-          const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })), download: `${p.name}.orbit.json` });
-          a.click();
-        } }, svg("download")),
-        p.builtin ? null : h("button.mini-btn", { "aria-label": t("delete", "Delete"), onclick: async () => { if (confirmBox(`${t("deleteQ", "Delete")} “${p.name}”?`)) { await del(`/api/v1/profiles/${enc(p.name)}`); ctx.rerender(); } } }, svg("trash")))))));
-    host.append(section(t("automation", "Automation"), h("div.list",
-      row("clock", t("schedule", "Day & night schedule"), t("scheduleSub", "Brightness and blue light by time of day"), () => ctx.push("schedule")),
-      row("layers", t("appRules", "Per-app profiles"), t("appRulesSub", "Switch looks when a game or app is in front"), () => ctx.push("appRules")),
-      row("bolt", t("hotkeys", "Hotkeys & recovery"), t("hotkeysSub", "Global shortcuts, re-apply after sleep"), () => ctx.push("hotkeys")),
-      row("link", t("integrations", "Integrations"), t("integrationsSub", "Home Assistant, Stream Deck, webhooks"), () => ctx.push("integrations")))));
+    const { profiles: list, active } = await get("/api/v1/profiles");
+    let everywhere = false;
+    const apply = async (p) => {
+      const r = await post(`/api/v1/profiles/${enc(p.name)}/apply`, { monitor_id: everywhere ? "all" : ctx.state.mon?.monitor_id });
+      if (!r.ok) throw new Error(t("lookFailed", "The monitor didn't answer. Please try again."));
+      toast(t("lookOn", "{name} is on").replace("{name}", lookName(p.name)), "ok");
+      for (const x of grid.children) x.classList.toggle("on", x.dataset.name === p.name);
+      ctx.refreshAll();
+    };
+    const grid = h("div.tiles", list.map((p) => h("div.tile" + (p.name === active ? ".on" : ""), { "data-name": p.name, style: { "--c": p.accent } },
+      h("button.tile-main", { onclick: () => apply(p) }, h("b", lookName(p.name)), h("small", LOOKS[p.name]?.()[1] || t("look_own", "Your own look")), h("span.on-mark", svg("check"), t("on", "On"))),
+      p.builtin ? null : h("button.mini-btn", { title: t("delete", "Delete"), "aria-label": `${t("delete", "Delete")}: ${p.name}`, onclick: async () => {
+        if (!confirm(t("deleteAsk", "Delete “{name}”?").replace("{name}", p.name))) return;
+        await del(`/api/v1/profiles/${enc(p.name)}`);
+        ctx.rerender();
+      } }, svg("trash")))));
+    host.append(lead(t("looksLead", "Press one to use it.")), grid);
+    if (ctx.state.monitors.length > 1) host.append(toggle(t("allScreens", "Use on all screens"), "", false, (v) => { everywhere = v; }));
+    host.append(h("div.btns", h("button.btn", { onclick: () => ctx.push("saveProfile", { names: list.map((p) => p.name) }) }, t("saveCurrent", "Save how it looks now"))),
+      section(t("automatic", "By itself"), h("div.list",
+        row("clock", t("schedule", "Day and night"), t("scheduleSub", "Change brightness and warmth by itself"), () => ctx.push("schedule")),
+        row("layers", t("appRules", "Games and apps"), t("appRulesSub", "Use a look by itself when a game opens"), () => ctx.push("appRules")),
+        row("bolt", t("hotkeys", "Keyboard shortcuts"), t("hotkeysSub", "Change brightness or looks from anywhere"), () => ctx.push("hotkeys")))));
   },
 };
 
 const saveProfile = {
-  title: "Save current look",
+  title: "Save how it looks now", key: "saveCurrent",
   render(ctx, host) {
-    const name = h("input", { type: "text", placeholder: t("profileName", "Profile name"), maxlength: 80, autofocus: true });
-    const desc = h("input", { type: "text", placeholder: t("description", "Description (optional)") });
-    const color = h("input", { type: "color", value: "#ff7a1a", style: { width: "64px", height: "36px", border: 0, padding: 0 } });
-    host.append(h("p.lead", t("saveLead", "Orbit captures this display's controls, software color, mode, GPU color and crosshair.")),
-      h("div.list", name, desc, h("div.ctl-top", h("label", t("tileColor", "Tile color")), color)),
-      h("div.btns", h("button.btn", { onclick: async () => {
-        if (!name.value.trim()) return toast(t("nameNeeded", "Give the profile a name"), "err");
-        await post("/api/v1/profiles", { name: name.value.trim(), description: desc.value, accent: color.value, capture: true, monitor_id: ctx.state.mon?.monitor_id });
-        toast(t("saved", "Saved"), "ok", name.value.trim());
-        ctx.pop();
-      } }, t("save", "Save"))));
+    const name = h("input", { type: "text", placeholder: t("lookNameHint", "For example: My evening"), "aria-label": t("name", "Name"), maxlength: 60, autofocus: true });
+    const save = async () => {
+      const n = name.value.trim();
+      if (!n) { name.focus(); throw new Error(t("nameNeeded", "Give it a name first.")); }
+      if (n in LOOKS) throw new Error(t("nameTaken", "That name is already used. Pick another one."));
+      if (ctx.params.names?.includes(n) && !confirm(t("replaceAsk", "You already have “{name}”. Replace it?").replace("{name}", n))) return;
+      await post("/api/v1/profiles", { name: n, description: "", accent: "#ff7a1a", capture: true, monitor_id: ctx.state.mon?.monitor_id });
+      toast(t("saved", "Saved"), "ok", n);
+      ctx.pop();
+    };
+    const btn = h("button.btn", { onclick: save }, t("save", "Save"));
+    name.addEventListener("keydown", (e) => e.key === "Enter" && btn.click());
+    host.append(lead(t("saveLead", "Keeps the brightness, colors and gaming settings of this screen, so you can come back to them with one press.")), name, h("div.btns", btn));
   },
 };
 
-const importProfile = {
-  title: "Import profile",
-  render(ctx, host) {
-    const file = h("input", { type: "file", accept: ".json,application/json" });
-    const text = h("textarea", { placeholder: '{"name": "My look", "settings": {"overdrive": 1}}' });
-    file.addEventListener("change", async () => { text.value = await file.files[0].text(); });
-    host.append(h("p.lead", t("importLead", "Import an Orbit profile or an Acer Display Studio export.")), file, h("div", { style: { height: "10px" } }), text,
-      h("div.btns", h("button.btn", { onclick: async () => {
-        let data;
-        try { data = JSON.parse(text.value); } catch { return toast(t("badJson", "That isn't valid JSON"), "err"); }
-        const p = await post("/api/v1/profiles/import", { profile: data });
-        toast(t("imported", "Imported"), "ok", p.name);
-        ctx.pop();
-      } }, t("import", "Import"))));
-  },
-};
-
-async function automationConfig() {
-  return get("/api/v1/automation");
-}
-async function patchAutomation(patch) {
-  return post("/api/v1/automation", patch);
-}
-
-function engineSwitch(st, ctx) {
-  return h("div.ctl", h("div.ctl-top", h("label", t("engine", "Automation engine")),
-    sw(st.running, async (v) => { await post(`/api/v1/automation/${v ? "start" : "stop"}`); toast(v ? t("engineOn", "Automation running") : t("engineOff", "Automation stopped"), "ok"); ctx.rerender(); }, t("engine", "Automation engine"))),
-    h("div.note", st.running ? t("engineRunning", "Running in the background while Orbit is open (or in the tray).") : t("engineStopped", "Rules below only run while the engine is on.")));
-}
+// ================================================================== AUTOMATIC
+const automation = () => get("/api/v1/automation");
+const saveAutomation = (patch) => post("/api/v1/automation", patch);
 
 const schedule = {
-  title: "Day & night schedule",
+  title: "Day and night",
   async render(ctx, host) {
-    const st = await automationConfig();
-    const sc = st.config.schedule;
-    host.append(engineSwitch(st, ctx));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("scheduleOn", "Use schedule")), sw(sc.enabled, (v) => patchAutomation({ schedule: { enabled: v } }), t("scheduleOn", "Use schedule")))));
-    const timeInput = (key) => {
-      const i = h("input", { type: "text", value: sc[key], pattern: "\\d{1,2}:\\d{2}", style: { maxWidth: "110px" }, "aria-label": key });
-      i.addEventListener("change", () => patchAutomation({ schedule: { [key]: i.value } }));
-      return i;
-    };
-    for (const phase of ["day", "evening", "night"]) {
-      const p = sc[phase];
-      host.append(section(t("ph_" + phase, phase),
-        h("div.ctl-top", h("label", t("starts", "Starts")), timeInput(phase === "day" ? "day_start" : phase === "evening" ? "evening_start" : "night_start")),
-        slider({ label: t("ctl_brightness", "Brightness"), value: p.brightness, unit: "%", onCommit: (v) => patchAutomation({ schedule: { [phase]: { brightness: v } } }) }),
-        h("div.ctl", h("div.ctl-top", h("label", t("ctl_low_blue_light", "Low blue light"))), segmented(["0", "1", "2", "3", "4"], p.low_blue_light, (i) => patchAutomation({ schedule: { [phase]: { low_blue_light: i } } }))),
-        slider({ label: t("temperature", "Temperature"), value: p.color_temp_k, min: 2700, max: 6500, step: 100, unit: "K", onCommit: (v) => patchAutomation({ schedule: { [phase]: { color_temp_k: v } } }) })));
-    }
-    host.append(h("div.btns", h("button.btn.ghost", { onclick: async () => { const r = await post("/api/v1/automation/schedule/evaluate", { force: true }); toast(`${t("ph_" + r.phase, r.phase)} · ${r.brightness}%`, "ok"); } }, t("applyNow", "Apply current phase now"))));
+    const sc = (await automation()).config.schedule;
+    const save = (patch) => saveAutomation({ schedule: patch });
+    const phases = h("div.phases", { "aria-disabled": String(!sc.enabled) }, [["day", t("ph_day", "Day"), "sun"], ["evening", t("ph_evening", "Evening"), "clock"], ["night", t("ph_night", "Night"), "moon"]].map(([key, title, icon]) => {
+      const p = sc[key];
+      const time = h("input.time", { type: "time", value: sc[key + "_start"].padStart(5, "0"), "aria-label": `${title}: ${t("startsAt", "starts at")}` });
+      time.addEventListener("change", () => time.value && save({ [key + "_start"]: time.value }).catch(showError));
+      const set = (field) => (v) => save({ [key]: { [field]: v } }).catch(showError);
+      return h("div.phase", h("div.phase-head", h("span.ic", svg(icon)), h("b", title), h("small", t("startsAt", "starts at")), time),
+        slider({ label: t("brightness", "Brightness"), value: p.brightness, unit: "%", onCommit: set("brightness") }),
+        slider({ label: t("warmth", "Warmth"), value: toWarmth(p.color_temp_k), unit: "%", onCommit: (v) => set("color_temp_k")(toKelvin(v)) }),
+        choice(t("blueLight", "Less blue light"), LEVELS(), p.low_blue_light, (i) => save({ [key]: { low_blue_light: i } })));
+    }));
+    host.append(lead(t("scheduleLead", "Your screens get dimmer and warmer in the evening, and bright again in the morning.")),
+      toggle(t("scheduleOn", "Change by time of day"), "", sc.enabled, async (v) => { await save({ enabled: v }); phases.setAttribute("aria-disabled", String(!v)); }), phases);
   },
 };
 
 const appRules = {
-  title: "Per-app profiles",
+  title: "Games and apps",
   async render(ctx, host) {
-    const st = await automationConfig();
-    const cfg = st.config.app_rules;
-    const { profiles } = await get("/api/v1/profiles");
-    host.append(engineSwitch(st, ctx));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("appRulesOn", "Switch profiles per app")), sw(cfg.enabled, (v) => patchAutomation({ app_rules: { enabled: v } }), t("appRulesOn", "Per-app")))));
+    const cfg = (await automation()).config.app_rules;
+    const { profiles: looks } = await get("/api/v1/profiles");
     const rules = cfg.rules.map((r) => ({ ...r }));
-    const list = h("div");
-    const profSel = (val, on) => {
-      const s = h("select", {}, profiles.map((p) => h("option", { value: p.name, selected: p.name === val }, p.name)));
-      s.addEventListener("change", () => on(s.value));
-      return s;
-    };
-    const save = debounce(() => patchAutomation({ app_rules: { rules } }), 300);
-    const paint = () => {
+    const save = debounce(() => saveAutomation({ app_rules: { rules: rules.filter((r) => (r.app || r.exe || "").trim()) } }).catch(showError), 300);
+    const list = h("div.rules");
+    const paint = (focusLast = false) => {
       list.replaceChildren(...rules.map((r, i) => {
-        const app = h("input", { type: "text", value: r.app || r.exe || "", placeholder: "game.exe / vlc / Photoshop" });
+        const app = h("input", { type: "text", value: r.app || r.exe || "", placeholder: "game.exe", "aria-label": t("appName", "Game or app") });
         app.addEventListener("input", () => { r.app = app.value; save(); });
-        return h("div.ctl", h("div.grid2", app, profSel(r.profile, (v) => { r.profile = v; save(); })),
-          h("div.ctl-top", sw(r.enabled !== false, (v) => { r.enabled = v; save(); }, t("enabled", "Enabled")),
-            h("button.btn.ghost", { onclick: () => { rules.splice(i, 1); save(); paint(); } }, t("remove", "Remove"))));
+        const gone = !looks.some((p) => p.name === r.profile); // the look was deleted
+        const look = h("select", { "aria-label": t("look", "Look") }, gone ? h("option", { value: "", selected: true, disabled: true }, t("pickOne", "Pick one…")) : null, looks.map((p) => h("option", { value: p.name, selected: p.name === r.profile }, lookName(p.name))));
+        look.addEventListener("change", () => { r.profile = look.value; save(); });
+        return h("div.rule", app, look, sw(r.enabled !== false, (v) => { r.enabled = v; save(); }, `${t("on", "On")}: ${r.app || ""}`),
+          h("button.mini-btn.dark", { title: t("delete", "Delete"), "aria-label": `${t("delete", "Delete")}: ${r.app || ""}`, onclick: () => { rules.splice(i, 1); save(); paint(); } }, svg("trash")));
       }));
+      if (focusLast) list.lastElementChild?.querySelector("input").focus();
     };
     paint();
-    const def = profSel(cfg.default_profile, (v) => patchAutomation({ app_rules: { default_profile: v } }));
-    host.append(section(t("rules", "Rules"), list, h("div.btns", h("button.btn.ghost", { onclick: () => { rules.push({ app: "", profile: profiles[0]?.name, enabled: true }); paint(); } }, t("addRule", "Add rule")))),
-      section(t("fallbackProfile", "When no rule matches"), def),
-      h("div.note", { style: { marginTop: "12px", color: "#6b6468", fontSize: "13px" } }, `${t("frontApp", "App in front right now")}: ${(await post("/api/v1/automation/app-rules/evaluate", {}, { quiet: true }).catch(() => ({}))).app || "—"}`));
+    host.append(lead(t("appRulesLead", "When you open one of these, Orbit uses the look you chose. When you close it, your own look comes back.")),
+      toggle(t("appRulesOn", "Change look for games and apps"), "", cfg.enabled, (v) => saveAutomation({ app_rules: { enabled: v } })), list,
+      h("div.btns", h("button.btn.ghost", { onclick: () => { rules.push({ app: "", profile: looks[0]?.name, enabled: true }); paint(true); } }, t("addApp", "Add a game or app"))),
+      h("div.note.after", t("appNameHelp", "Write the program's file name. To find it: open the game, press Ctrl + Shift + Esc, right-click the game and choose “Go to details”.")));
   },
 };
 
-const hotkeys = {
-  title: "Hotkeys & recovery",
-  async render(ctx, host) {
-    const st = await automationConfig();
-    const hk = st.config.hotkeys;
-    host.append(engineSwitch(st, ctx));
-    if (!st.hotkeys_supported) host.append(h("div.empty", t("hotkeysNA", "Global hotkeys are built in on Windows. On macOS and Linux, bind the CLI (for example: orbit-display --brightness +10) in your system keyboard settings.")));
-    host.append(h("div.ctl", h("div.ctl-top", h("label", t("hotkeysOn", "Global hotkeys")), sw(hk.enabled, (v) => patchAutomation({ hotkeys: { enabled: v } }), t("hotkeysOn", "Global hotkeys"), !st.hotkeys_supported))));
-    const binds = hk.bindings.map((b) => ({ ...b }));
-    const save = debounce(() => patchAutomation({ hotkeys: { bindings: binds } }), 400);
-    host.append(section(t("bindings", "Bindings"), binds.map((b) => {
-      const combo = h("input", { type: "text", value: b.combo, "aria-label": t("combo", "Shortcut") });
-      combo.addEventListener("keydown", (e) => {
-        if (["Tab", "Escape"].includes(e.key)) return;
-        e.preventDefault();
-        const parts = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
-        const k = e.key.length === 1 ? e.key.toUpperCase() : { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" }[e.key] || e.key;
-        if (!["Control", "Alt", "Shift", "Meta"].includes(e.key)) { combo.value = [...parts, k].join("+"); b.combo = combo.value; save(); }
-      });
-      const desc = `${t("act_" + b.action, b.action)}${b.params?.profile ? " · " + b.params.profile : b.params?.delta ? ` · ${b.params.delta > 0 ? "+" : ""}${b.params.delta}` : ""}`;
-      return h("div.ctl", h("div.grid2", h("div", h("b", desc)), combo));
-    })));
-    const wr = st.config.wake_recovery;
-    host.append(section(t("wakeRecovery", "After sleep or a cable replug"),
-      h("div.ctl", h("div.ctl-top", h("label", t("reapply", "Re-apply the last profile")), sw(wr.reapply_last_profile, (v) => patchAutomation({ wake_recovery: { reapply_last_profile: v } }), t("reapply", "Re-apply")))),
-      h("div.ctl", h("div.ctl-top", h("label", t("restoreMax", "Restore native max refresh")), sw(wr.restore_max_refresh, (v) => patchAutomation({ wake_recovery: { restore_max_refresh: v } }), t("restoreMax", "Restore")))),
-      h("div.btns", h("button.btn.ghost", { onclick: async () => { await post("/api/v1/automation/recover", { delay_sec: 0 }); toast(t("recovered", "Displays recovered"), "ok"); } }, t("recoverNow", "Run recovery now")))));
-  },
-};
-
-const integrations = {
-  title: "Integrations",
-  async render(ctx, host) {
-    const st = await automationConfig();
-    const ha = await get("/api/v1/integrations/home-assistant");
-    const sd = await get("/api/v1/integrations/stream-deck");
-    host.append(section("Home Assistant", h("textarea", { readonly: true, value: ha.yaml }), h("div.btns", h("button.btn.ghost", { onclick: () => { navigator.clipboard.writeText(ha.yaml); toast(t("copied", "Copied"), "ok"); } }, t("copy", "Copy")))));
-    host.append(section(t("macroPads", "Stream Deck & macro pads"), h("div.list", sd.presets.map((p) => h("div.row", { style: { gridTemplateColumns: "1fr auto" } },
-      h("span", h("b", p.label), h("small", `${p.method} ${p.url}`), h("small", { style: { display: "block", fontFamily: "var(--mono)" } }, p.cli)),
-      h("button.btn.ghost", { onclick: () => { navigator.clipboard.writeText(p.cli); toast(t("copied", "Copied"), "ok"); } }, t("copy", "Copy")))))));
-    const wh = st.config.webhooks;
-    const urls = h("textarea", { value: (wh.urls || []).join("\n"), placeholder: "https://example.com/hook", style: { minHeight: "80px" } });
-    host.append(section(t("webhooks", "Webhooks"),
-      h("div.ctl", h("div.ctl-top", h("label", t("sendWebhooks", "Send events")), sw(wh.enabled, (v) => patchAutomation({ webhooks: { enabled: v } }), t("sendWebhooks", "Send events")))),
-      urls, h("div.btns", h("button.btn.ghost", { onclick: async () => { await patchAutomation({ webhooks: { urls: urls.value.split(/\s+/).filter(Boolean) } }); toast(t("saved", "Saved"), "ok"); } }, t("save", "Save")))));
-  },
-};
-
-// ================================================================== STUDIO (help menu)
-const studio = {
-  title: "Studio",
-  async render(ctx, host) {
-    const a = ctx.state.about || (await get("/api/v1/about"));
-    host.append(statBlock({
-      title: "Orbit Display Studio", note: `v${a.version} · ${a.publisher} · ${a.platform.platform}`,
-      big: `${ctx.state.monitors.length} ${t("displays", "displays")}`,
-      segments: [
-        { label: "DDC/CI", value: ctx.state.monitors.filter((m) => m.ddc_supported).length, color: "#ff6a1a" },
-        { label: t("builtIn", "Built-in"), value: ctx.state.monitors.filter((m) => m.is_internal).length, color: "#ffa23a" },
-        { label: t("softwareOnly", "Software only"), value: ctx.state.monitors.filter((m) => !m.is_internal && !m.ddc_supported).length, color: "#a945e8" },
-      ],
-      footnote: a.demo ? t("demoNote", "Demo mode — monitors are simulated.") : (a.platform.notes || [])[0],
-    }));
-    host.append(section(t("tools", "Tools"), h("div.list",
-      row("scan", t("vcpLab", "Register lab"), t("vcpLabSub", "Scan, read and write raw VCP registers"), () => ctx.push("vcpLab")),
-      row("box", t("vendors", "Vendor packs"), `${a.vendor_packs} ${t("packs", "packs")} · ${t("vendorsSub", "teach Orbit any brand")}`, () => ctx.push("vendors")),
-      row("gpu", "GPU", t("gpuSub", "Adapters, telemetry and pipeline"), () => ctx.push("gpu")),
-      row("code", t("apiServer", "REST API"), t("apiServerSub", "Local API, docs and request log"), () => ctx.push("server")),
-      row("list", t("logs", "Diagnostics"), t("logsSub", "Error log and export bundle"), () => ctx.push("logs")),
-      row("gear", t("settings", "Settings"), t("settingsSub", "Performance, GPU, animations, language"), () => ctx.push("settings")),
-      row("info", t("about", "About & shortcuts"), t("aboutSub", "Version, platform, keyboard"), () => ctx.push("about")))));
-  },
-};
-
-const vcpLab = {
-  title: "Register lab",
-  wide: true,
-  async render(ctx, host) {
-    const m = ctx.state.mon;
-    if (!m?.ddc_supported) { host.append(noDdcHint(ctx) || h("div.empty", "DDC/CI unavailable")); return; }
-    const out = h("div");
-    const start = h("input", { type: "text", value: "0x00", style: { maxWidth: "90px" }, "aria-label": t("from", "From") });
-    const end = h("input", { type: "text", value: "0xFF", style: { maxWidth: "90px" }, "aria-label": t("to", "To") });
-    const scanBtn = h("button.btn", { onclick: () => scan() }, t("scan", "Scan"));
-    host.append(h("p.lead", t("vcpLead", "Every register the monitor answers. Vendor registers are marked; writes are checked against the vendor pack's firmware rules first.")),
-      h("div.btns", { style: { alignItems: "center" } }, start, end, scanBtn,
-        h("button.btn.ghost", { onclick: async () => { const r = await post(`/api/v1/monitors/${mid(ctx)}/save`); toast(r.message, r.ok ? "ok" : "err"); } }, t("saveNvram", "Save to monitor memory"))), out);
-    const scan = async () => {
-      scanBtn.disabled = true;
-      out.replaceChildren(h("div.empty", t("scanning", "Scanning… this takes a few seconds on real hardware.")));
-      try {
-        const r = await get(`/api/v1/monitors/${mid(ctx)}/vcp?start=${enc(start.value)}&end=${enc(end.value)}`);
-        const cats = {};
-        for (const x of r.readings) cats[x.category] = (cats[x.category] || 0) + 1;
-        const seg = Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
-        const table = h("table.vcp", h("thead", h("tr", ["Code", t("name", "Name"), t("value", "Value"), "Max", ""].map((x) => h("th", x)))),
-          h("tbody", r.readings.map((x) => {
-            const inp = h("input", { type: "text", value: x.current, disabled: x.access === "ro", "aria-label": `0x${x.code_hex}` });
-            const write = async () => {
-              const conf = await get(`/api/v1/monitors/${mid(ctx)}/vcp/${x.code_hex}/conflicts?value=${enc(inp.value)}`);
-              for (const w of conf.warnings) toast(w.message, w.level === "info" ? "" : "err", x.code_hex);
-              if (conf.destructive && !confirmBox(`${x.name}: ${t("destructiveQ", "this is destructive. Continue?")}`)) return;
-              const res = await post(`/api/v1/monitors/${mid(ctx)}/vcp/${x.code_hex}`, { value: Number(inp.value), confirm_destructive: conf.destructive, verify: true });
-              toast(res.message, res.ok ? "ok" : "err");
-            };
-            return h("tr", h("td", h("span.code", x.code_hex)), h("td", x.name, x.caution ? h("span.badge.warn", { style: { marginLeft: "6px" } }, x.vendor) : null, x.label ? h("small", { style: { display: "block", color: "#6b6468" } }, x.label) : null),
-              h("td", inp), h("td", x.maximum), h("td", x.access === "ro" ? h("span.badge", "read-only") : h("button.btn.ghost", { onclick: write }, t("write", "Write"))));
-          })));
-        out.replaceChildren(statBlock({ title: t("registers", "Registers"), note: `${r.probed} ${t("probed", "probed")} · ${Math.round(r.duration_ms)} ms`, big: `${r.supported_count} ${t("supported", "supported")}`, segments: seg, footnote: `${r.vendor_count} ${t("vendorRegs", "manufacturer registers (0xE0–0xFF)")}` }),
-          h("div", { style: { height: "14px" } }), h("div.scroll", table),
-          h("div.btns", h("button.btn.ghost", { onclick: () => ctx.push("vendorEditor", { readings: r.readings }) }, t("makePack", "Turn this scan into a vendor pack"))));
-      } finally { scanBtn.disabled = false; }
-    };
-    scan();
-  },
-};
-
-const vendors = {
-  title: "Vendor packs",
-  async render(ctx, host) {
-    const { vendors, errors } = await get("/api/v1/vendors");
-    host.append(h("p.lead", t("vendorsLead", "Vendor packs map brand-neutral controls onto each manufacturer's registers and firmware rules. Add your own as JSON — no code needed.")));
-    if (errors.length) host.append(h("div.ctl", errors.map((e) => h("div.warn", e))));
-    host.append(h("div.list", vendors.map((v) => row(v.source === "user" ? "upload" : "box", v.name,
-      `${v.pnp_codes.join(", ") || "—"} · ${v.control_count} ${t("controls", "controls")} · ${v.register_count} ${t("registers", "registers")}${v.source !== "builtin" ? " · " + t("src_" + v.source, v.source) : ""}`,
-      () => ctx.push("vendorDetail", { id: v.vendor_id })))));
-    host.append(h("div.btns", h("button.btn", { onclick: () => ctx.push("vendorEditor", {}) }, t("newPack", "New vendor pack"))));
-  },
-};
-
-const vendorDetail = {
-  title: (p) => p.id,
-  async render(ctx, host) {
-    const v = await get(`/api/v1/vendors/${enc(ctx.params.id)}`);
-    host.append(kv([[t("name", "Name"), v.name], ["PNP", v.pnp_codes.join(", ")], [t("source", "Source"), v.source], [t("verified", "Verified on"), v.verified_models.join(", ")], [t("input", "Input register"), v.input_code]]));
-    if (v.notes) host.append(h("p.lead", { style: { marginTop: "12px" } }, v.notes));
-    host.append(section(t("controls", "Controls"), h("table.vcp", h("tbody", v.controls.map((c) => h("tr", h("td", c.label), h("td", h("span.code", c.code_hex)), h("td", (c.labels || []).join(" · ") || (c.scale ? `${c.scale[0]}–${c.scale[1]}` : "")) ))))));
-    if (v.rules.length) host.append(section(t("rulesFw", "Firmware rules"), v.rules.map((r) => h("div.ctl", h("div.ctl-top", h("label", r.code_hex), h("span.badge." + (r.level === "info" ? "ok" : "warn"), r.level)), h("div.note", r.message)))));
-    if (v.source === "user") host.append(h("div.btns", h("button.btn.danger", { onclick: async () => { if (confirmBox(t("deleteQ", "Delete") + "?")) { await del(`/api/v1/vendors/${enc(v.vendor_id)}`); ctx.pop(); } } }, t("delete", "Delete"))));
-  },
-};
-
-const vendorEditor = {
-  title: "Vendor pack",
-  render(ctx, host) {
-    const m = ctx.state.mon;
-    const regs = (ctx.params.readings || []).filter((x) => x.code >= 0xe0).map((x) => ({ code: x.code_hex, name: x.name, max: x.maximum }));
-    const tpl = {
-      vendor_id: (m?.vendor_id && m.vendor_id !== "generic" ? m.vendor_id + "-custom" : (m?.manufacturer_code || "brand").toLowerCase() + "-custom"),
-      name: `${m?.vendor_name || "My brand"} (custom)`,
-      pnp_codes: [m?.manufacturer_code || "XXX"],
-      notes: `Created from a register scan of ${m?.friendly_name || "a monitor"}.`,
-      registers: regs,
-      controls: [{ key: "overdrive", code: "0xE7", levels: [0, 1, 2], labels: ["Off", "Normal", "Fast"] }],
-    };
-    const ta = h("textarea", { style: { minHeight: "320px" } });
-    ta.value = JSON.stringify(tpl, null, 2);
-    host.append(h("p.lead", t("editorLead", "Edit the JSON, then save. Control keys: overdrive, adaptive_sync, low_blue_light, black_equalizer, dynamic_contrast, low_latency, crosshair_hw, picture_mode, input… See docs/VENDOR_PACKS.md.")), ta,
-      h("div.btns", h("button.btn", { onclick: async () => {
-        let data;
-        try { data = JSON.parse(ta.value); } catch { return toast(t("badJson", "That isn't valid JSON"), "err"); }
-        const v = await post("/api/v1/vendors", data);
-        toast(t("saved", "Saved"), "ok", v.name);
-        await ctx.loadMonitors(true);
-        ctx.pop();
-      } }, t("save", "Save"))));
-  },
-};
-
-const gpu = {
-  title: "GPU",
-  async render(ctx, host) {
-    const [{ adapters }, pipe] = await Promise.all([get("/api/v1/gpu/adapters"), get("/api/v1/gpu/pipeline")]);
-    const hw = adapters.filter((a) => !a.is_software);
-    if (hw.length) {
-      host.append(statBlock({ title: t("vram", "Video memory"), note: pipe.primary_gpu || "",
-        big: `${(hw.reduce((a, x) => a + (x.dedicated_vram_mb || 0), 0) / 1024).toFixed(1)} GB`,
-        segments: hw.map((a) => ({ label: a.name, value: a.dedicated_vram_mb || 1, display: `${((a.dedicated_vram_mb || 0) / 1024).toFixed(1)} GB` })) }));
-    }
-    const spark = h("canvas.spark", { width: 600, height: 90 });
-    const temp = h("div.stat-big", "—");
-    host.append(section(t("telemetry", "Live telemetry"), temp, spark));
-    host.append(section(t("pipeline", "Pipeline"), kv(Object.entries(pipe).map(([k, v]) => [k.replace(/_/g, " "), typeof v === "boolean" ? (v ? "✓" : "—") : v]))));
-    const hist = [];
-    const tick = async () => {
-      if (!spark.isConnected) return;
-      const tel = await get("/api/v1/gpu/telemetry", { quiet: true }).catch(() => ({}));
-      if (tel.available) {
-        temp.textContent = `${tel.temperature_c ?? "—"} °C · ${tel.utilization_pct ?? "—"} %`;
-        hist.push(tel.utilization_pct ?? 0);
-        if (hist.length > 60) hist.shift();
-        const g = spark.getContext("2d");
-        g.clearRect(0, 0, 600, 90);
-        g.strokeStyle = "#ff7a1a"; g.lineWidth = 2.5; g.beginPath();
-        hist.forEach((v, i) => { const x = (i / 59) * 600, y = 86 - (v / 100) * 80; i ? g.lineTo(x, y) : g.moveTo(x, y); });
-        g.stroke();
-      } else temp.textContent = t("noTelemetry", "Telemetry unavailable on this system");
-      setTimeout(tick, 1500);
-    };
-    tick();
-  },
-};
-
-const server = {
-  title: "REST API",
-  async render(ctx, host) {
-    const st = await get("/api/v1/server");
-    host.append(statBlock({ title: t("server", "Server"), note: st.auth_enabled ? t("keyOn", "API key required") : t("keyOff", "No API key"), big: st.base_url,
-      boxed: { label: t("requests", "Requests served"), big: String(st.requests) } }));
-    host.append(h("div.btns", h("a.btn", { href: "/docs", target: "_blank", rel: "noopener" }, t("openDocs", "Open API docs")), h("a.btn.ghost", { href: "/openapi.json", target: "_blank", rel: "noopener" }, "openapi.json")));
-    const { requests } = await get("/api/v1/logs/api?limit=40");
-    host.append(section(t("recent", "Recent requests"), h("div.scroll", h("table.vcp", h("tbody", requests.slice().reverse().map((r) => h("tr", h("td", h("span.code", r.method)), h("td", r.path), h("td", String(r.status)), h("td", `${r.ms} ms`))))))));
-    host.append(h("p.lead", { style: { marginTop: "14px" } }, t("serverNote", "Run headless with: orbit-display --api-only --port 8421 --api-key YOUR_SECRET")));
-  },
-};
-
-const logs = {
-  title: "Diagnostics",
-  async render(ctx, host) {
-    const [{ errors, log_file }, perf] = await Promise.all([get("/api/v1/logs/errors?limit=200"), get("/api/v1/perf")]);
-    host.append(statBlock({ title: t("hwWrites", "Hardware writes"), note: `${perf.writer.avg_write_ms} ms ${t("avg", "avg")}`, big: String(perf.ddc.writes),
-      segments: [
-        { label: t("reads", "Reads"), value: perf.ddc.reads }, { label: t("cacheHits", "Cache hits"), value: perf.ddc.cache_hits },
-        { label: t("coalesced", "Coalesced"), value: perf.writer.coalesced }, { label: t("retries", "Retries"), value: perf.ddc.retries },
-        { label: t("failures", "Failures"), value: perf.ddc.failures, color: "#ef4444" }] }));
-    host.append(h("div.btns", h("button.btn", { onclick: async () => { const r = await post("/api/v1/logs/errors/export", {}); toast(r.path, "ok", t("exported", "Exported")); } }, t("exportBundle", "Export diagnostics bundle"))));
-    host.append(h("p.lead", { style: { marginTop: "10px" } }, log_file));
-    host.append(section(t("errors", "Errors"), errors.length ? h("div.scroll", h("table.vcp", h("tbody", errors.slice().reverse().map((e) => h("tr", h("td", new Date(e.timestamp).toLocaleTimeString()), h("td", h("span.code", e.source)), h("td", e.message, e.detail ? h("small", { style: { display: "block", color: "#6b6468" } }, e.detail) : null))))))
-      : h("div.empty", t("noErrors", "No errors recorded."))));
-  },
-};
-
-// ------------------------------------------------------------------ settings (basic + advanced)
-async function loadSettings() {
-  return get("/api/v1/settings");
+/** The key by its place on the keyboard, so it also works while typing Bangla. Undefined: Windows can't use it. */
+function keyName(e) {
+  const m = /^(?:Key([A-Z])|Digit(\d)|(F\d{1,2}))$/.exec(e.code);
+  return m ? m[1] || m[2] || m[3] : { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Space: "Space", Equal: "Plus", NumpadAdd: "Plus", Minus: "Minus",
+    PageUp: "PgUp", PageDown: "PgDn", Home: "Home", End: "End", Enter: "Enter" }[e.code];
 }
 
+const hotkeys = {
+  title: "Keyboard shortcuts",
+  async render(ctx, host) {
+    const st = await automation();
+    const hk = st.config.hotkeys;
+    if (!st.hotkeys_supported) return host.append(h("div.empty", t("hotkeysNA", "Shortcuts work on Windows only.")));
+    const words = (b) => b.action === "brightness_delta" ? (b.params?.delta > 0 ? t("act_up", "Brighter") : t("act_down", "Darker"))
+      : b.action === "crosshair_toggle" ? t("act_cross", "Crosshair on or off") : b.action === "apply_profile" ? `${t("look", "Look")}: ${lookName(b.params?.profile)}` : b.action;
+    host.append(toggle(t("hotkeysOn", "Use shortcuts"), "", hk.enabled, async (v) => { await saveAutomation({ hotkeys: { enabled: v } }); setTimeout(ctx.rerender, 400); }));
+    if (st.hotkeys_failed?.length) host.append(h("div.ctl", h("div.warn", `${t("hotkeysTaken", "Another program already uses this. Pick a different one:")} ${st.hotkeys_failed.join(", ")}`)));
+    const binds = hk.bindings.map((b) => ({ ...b }));
+    host.append(...binds.map((b) => {
+      const combo = h("input.combo", { type: "text", value: b.combo, readonly: true, "aria-label": `${words(b)}: ${t("shortcut", "shortcut")}` });
+      combo.addEventListener("keydown", (e) => {
+        if (["Tab", "Escape", "Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+        e.preventDefault();
+        if (!(e.ctrlKey || e.altKey || e.metaKey) && !/^F\d{1,2}$/.test(e.key)) return toast(t("comboNeedsCtrl", "Use Ctrl or Alt together with another key, for example Ctrl + Alt + G."), "err");
+        const key = keyName(e);
+        if (!key) return toast(t("comboUnknown", "This key can't be used. Try a letter, a number or an arrow key."), "err");
+        const old = b.combo;
+        b.combo = combo.value = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", key].filter(Boolean).join("+");
+        saveAutomation({ hotkeys: { bindings: binds } }).then(() => toast(t("saved", "Saved"), "ok", b.combo)).catch((err) => { b.combo = combo.value = old; showError(err); });
+      });
+      return h("div.ctl", h("div.ctl-top", h("label", words(b)), combo));
+    }), h("div.note.after", t("comboHelp", "Click a box and press the keys you want.")));
+  },
+};
+
+// ================================================================== BRIGHTNESS KEYS
+const COLORS = () => ({ auto: t("autoColor", "Automatic"), "#ff7a1a": t("orange", "Orange"), "#f43f5e": t("red", "Red"), "#a855f7": t("purple", "Purple"), "#3aa7ff": t("blue", "Blue"),
+  "#22d3ee": t("cyan", "Cyan"), "#22c55e": t("green", "Green"), "#eab308": t("yellow", "Yellow"), "#ffffff": t("white", "White") });
+
+/** Round colour buttons with a name for everybody. onpick(color) may return a promise. */
+function colorDots(names, active, onpick) {
+  const box = h("div.swatches", names.map((c) => {
+    const b = h("button.swatch", { title: COLORS()[c], "aria-label": COLORS()[c], "aria-pressed": String(c === active), style: { background: c === "auto" ? "conic-gradient(#ff7a1a, #eab308, #22c55e, #3aa7ff, #a855f7, #ff7a1a)" : c },
+      onclick: async () => { await onpick(c); for (const x of box.children) x.setAttribute("aria-pressed", String(x === b)); } });
+    return b;
+  }));
+  return box;
+}
+
+const brightnessKeys = {
+  title: "Brightness keys and popup",
+  wide: true,
+  async render(ctx, host) {
+    const st = await automation();
+    const keys = st.config.brightness_keys;
+    if (st.brightness_keys_supported) {
+      host.append(
+        toggle(t("fnKeys", "Fn brightness keys follow the mouse"), t("fnKeysNote", "The keys change the screen your mouse is on."), keys.enabled, (v) => saveAutomation({ brightness_keys: { enabled: v } })),
+        toggle(t("hideWinPopup", "Hide the Windows brightness popup"), t("hideWinPopupNote", "Only Orbit's popup is shown. The volume popup stays as it is."), keys.hide_system_popup, (v) => saveAutomation({ brightness_keys: { hide_system_popup: v } })),
+        choice(t("keyStep", "Change with each press"), ["5%", "10%", "20%"], [5, 10, 20].indexOf(keys.step), (i) => saveAutomation({ brightness_keys: { step: [5, 10, 20][i] } })));
+    }
+    let g = await get("/api/v1/brightness-popup");
+    if (!g.available) return;
+    const save = async (patch) => {
+      await saveAutomation({ popup: patch });
+      post("/api/v1/brightness-popup/preview", {}, { quiet: true }).catch(() => null);
+      g = await get("/api/v1/brightness-popup");
+      paint();
+    };
+    const grid = h("div.popup-grid", { role: "group", "aria-label": t("popupStyle", "Popup style") });
+    const picks = g.styles.map((s) => h("button.popup-pick", { "data-id": s.id, onclick: () => save({ style: s.id }) }, h("span.popup-shot", h("img", { alt: "" })), h("b", t("popup_" + s.id, s.label))));
+    grid.append(...picks);
+    const paint = () => g.styles.forEach((s, i) => { picks[i].querySelector("img").src = s.image; picks[i].setAttribute("aria-pressed", String(s.id === g.config.style)); });
+    paint();
+    const pick = (label, key, values, labels) => choice(label, labels, values.indexOf(g.config[key]), (i) => save({ [key]: values[i] }));
+    host.append(section(t("popupStyle", "Popup style"), grid),
+      pick(t("size", "Size"), "size", ["small", "medium", "large"], [t("small", "Small"), t("medium", "Medium"), t("large", "Large")]),
+      h("details.more", h("summary", t("moreOptions", "More options")),
+        h("div.ctl", h("div.ctl-top", h("label", t("color", "Color")), colorDots(Object.keys(COLORS()), g.config.color, (c) => save({ color: c })))),
+        pick(t("popupTheme", "Background"), "theme", ["dark", "light", "glass"], [t("dark", "Dark"), t("light", "Light"), t("glass", "See-through")]),
+        pick(t("popupPosition", "Place"), "position", g.positions, [t("auto", "Auto"), t("bottom", "Bottom"), t("top", "Top"), t("left", "Left"), t("right", "Right"), t("center", "Center"), t("nearMouse", "Near the mouse")]),
+        toggle(t("popupName", "Show the screen's name"), "", g.config.show_name, (v) => save({ show_name: v }))),
+      h("div.btns", h("button.btn.ghost", { onclick: async () => {
+        const r = await post("/api/v1/brightness-popup/preview", {});
+        if (!r.ok) throw new Error(t("popupNoDesktop", "The popup only shows in the Orbit app."));
+      } }, t("popupTry", "Show it on the screen"))));
+  },
+};
+
+// ================================================================== SETTINGS
 let saveChain = Promise.resolve();
+/** Settings are saved strictly one after another, so quick changes can't overwrite each other. */
 function saveSettings(patch) {
-  // Queue saves so fast taps can't overlap or finish out of order.
   const run = saveChain.then(async () => {
     const st = await post("/api/v1/settings", patch);
-    localStorage.setItem("orbit.settings", JSON.stringify(st));
     (await import("./perf.js")).updatePerf(st);
+    localStorage.setItem("orbit.settings", JSON.stringify(st));
     return st;
   });
   saveChain = run.catch(() => {});
   return run;
 }
 
-/** One friendly settings row: icon · title + description · control on the right. */
-function settingRow(icon, title, desc, control, extra) {
-  return h("div.setting", h("span.ic", svg(icon)), h("div.setting-text", h("b", title), desc ? h("small", desc) : null, extra || null), control || null);
-}
-
-function restartBanner(st, ctx) {
-  const box = h("div.restart-banner");
-  const paint = (s) => {
-    box.replaceChildren();
-    if (!s.restart_required) return;
-    if (s.runtime?.restart_supported) {
-      box.append(h("span", t("restartToApply", "Restart Orbit to apply this change.")),
-        h("button.btn", { onclick: async () => { await post("/api/v1/app/restart"); toast(t("restarting", "Restarting Orbit…"), "ok"); } }, t("restartNow", "Restart now")));
-    } else {
-      box.append(h("span", t("reopenToApply", "Close and reopen Orbit to apply this change.")));
-    }
-  };
-  paint(st);
-  return { box, paint };
+function settingRow(icon, title, desc, control) {
+  return h("div.setting", h("span.ic", svg(icon)), h("div.setting-text", h("b", title), desc ? h("small", desc) : null), control);
 }
 
 const settings = {
   title: "Settings",
   async render(ctx, host) {
     const { perf } = await import("./perf.js");
-    let st = await loadSettings();
+    const [st, auto] = await Promise.all([get("/api/v1/settings"), automation()]);
     const rt = st.runtime || {};
-    const native = !!rt.restart_supported;
-    host.append(h("p.lead", t("settingsLead", "Make Orbit look and run the way you like. Everything here is safe to change.")));
-
-    // 3D acceleration
-    const banner = restartBanner(st, ctx);
-    const gpuSwitch = sw(st.hardware_acceleration, async (v) => {
-      st = await saveSettings({ hardware_acceleration: v });
-      banner.paint(st);
-    }, t("accel3d", "3D acceleration"), !native);
-    // Reduce animations
-    const motionSwitch = sw(perf.motionReduced, async (v) => {
-      st = await saveSettings({ animations: v ? "off" : "on" });
-      toast(v ? t("animsOff", "Animations reduced") : t("animsOn", "Animations on"), "ok");
-    }, t("reduceAnim", "Reduce animations"));
-
-    const group1 = h("div.settings-group",
-      settingRow("layers", t("accel3d", "3D acceleration"),
-        native ? t("accel3dDesc", "Uses your graphics card for the glowing 3D effects. Turn off on older PCs or if the window flickers.")
-          : t("hwBrowser", "In a web browser, hardware acceleration is controlled by the browser's own settings."),
-        gpuSwitch),
-      banner.box,
-      settingRow("motion", t("reduceAnim", "Reduce animations"),
-        t("reduceAnimDesc", "Stops moving effects and shows a still background. Easier on the eyes and the battery."), motionSwitch));
-    host.append(section(t("appearance", "Display & motion"), group1));
-
-    // Language & accent
+    if (rt.admin_required && !rt.admin) {
+      host.append(h("div.warn.big", t("adminNeeded", "Orbit needs permission to control your monitor. Close Orbit, open it again and click Yes when Windows asks.")));
+    }
     const lang = h("select.compact", { "aria-label": t("language", "Language") }, Object.entries(LANGS).map(([k, v]) => h("option", { value: k, selected: k === currentLang() }, v)));
     lang.addEventListener("change", () => { localStorage.setItem("orbit.lang", lang.value); setLang(lang.value); applyStaticStrings(); ctx.refreshAll(); ctx.rerender(); });
-    const current = localStorage.getItem("orbit.accent") || "#ff7a1a";
+    const { applyAccent } = await import("./app.js");
     const accents = ["#ff7a1a", "#f43f5e", "#a855f7", "#22d3ee", "#22c55e", "#eab308"];
-    const swatches = h("div.swatches", accents.map((c) => {
-      const b = h("button.swatch", { "aria-label": c, "aria-pressed": String(c === current), style: { background: c } });
-      b.addEventListener("click", async () => {
-        (await import("./app.js")).applyAccent(c);
-        for (const x of swatches.children) x.setAttribute("aria-pressed", String(x === b));
-      });
-      return b;
-    }));
-    host.append(section(t("personalize", "Personalize"), h("div.settings-group",
-      settingRow("globe", t("language", "Language"), null, lang),
-      settingRow("palette", t("accent", "Accent color"), null, swatches))));
+    const tiers = ["auto", "high", "low"];
+    const quality = h("select.compact", { "aria-label": t("effects", "Moving background") }, [t("fx_auto", "Automatic"), t("fx_high", "Best looking"), t("fx_low", "Saves battery"), t("fx_off", "Off")]
+      .map((label, i) => h("option", { value: tiers[i] || "off", selected: (perf.motionReduced ? "off" : st.performance) === (tiers[i] || "off") }, label)));
+    quality.addEventListener("change", () => saveSettings(quality.value === "off" ? { animations: "off" } : { animations: "on", performance: quality.value }).catch(showError));
 
-    // Admin status
-    const adminOk = rt.admin;
-    host.append(section(t("security", "Permissions"), h("div.settings-group",
-      settingRow(adminOk ? "check" : "info", t("adminTitle", "Administrator access"),
-        adminOk ? t("adminOn", "Running as administrator — full hardware control is available.")
-          : rt.admin_required ? t("adminOff", "Not running as administrator. Reopen Orbit and click Yes in the Windows prompt.")
-            : t("adminNA", "Not needed on this system: hardware access is granted by your OS permissions."),
-        h("span.badge." + (adminOk ? "ok" : rt.admin_required ? "warn" : ""), adminOk ? t("yes", "Yes") : t("no", "No"))))));
-
-    // Advanced
-    host.append(h("div.list", { style: { marginTop: "18px" } },
-      row("gear", t("advanced", "Advanced settings"), t("advancedSub", "Performance mode, frame rate, live stats, diagnostics"), () => ctx.push("advanced"))));
+    const banner = h("div.restart-banner");
+    const paintBanner = (s) => banner.replaceChildren(...(s.restart_required && s.runtime?.restart_supported ? [h("span", t("restartToApply", "Restart Orbit to use this change.")),
+      h("button.btn", { onclick: () => post("/api/v1/app/restart") }, t("restartNow", "Restart now"))] : []));
+    paintBanner(st);
+    host.append(
+      h("div.list", auto.brightness_keys_supported ? row("sun", t("brightnessKeys", "Brightness keys and popup"), t("brightnessKeysSub", "Fn keys, and how the popup looks"), () => ctx.push("brightnessKeys")) : null),
+      section(t("appearance", "Look and feel"), h("div.settings-group",
+        settingRow("globe", t("language", "Language"), null, lang),
+        settingRow("palette", t("accent", "Color"), null, colorDots(accents, localStorage.getItem("orbit.accent") || accents[0], applyAccent)),
+        settingRow("motion", t("effects", "Moving background"), t("effectsNote", "The glowing ring and dots in this window"), quality))),
+      section(t("fixes", "If something is wrong"), h("div.settings-group",
+        settingRow("monitor", t("keepMode", "Keep my resolution after sleep"), t("keepModeNote", "Puts it back if Windows changes it"),
+          sw(auto.config.wake_recovery.restore_max_refresh, (v) => saveAutomation({ wake_recovery: { restore_max_refresh: v } }), t("keepMode", "Keep my resolution after sleep"))),
+        rt.restart_supported ? settingRow("layers", t("accel3d", "Use the graphics card"), t("accel3dNote", "Turn off if this window flickers or stays black"),
+          sw(st.hardware_acceleration, async (v) => paintBanner(await saveSettings({ hardware_acceleration: v })), t("accel3d", "Use the graphics card"))) : null, banner)),
+      section(null, h("div.list",
+        row("info", t("help", "Help"), t("helpSub", "How to use Orbit"), () => ctx.push("help")),
+        row("list", t("report", "Report a problem"), t("reportSub", "Save a file for whoever helps you"), () => ctx.push("report")))));
   },
 };
 
-const TIER_INFO = {
-  auto: ["Auto", "Picks the best mode for this PC and steps down by itself if it starts to stutter."],
-  high: ["High", "Full 3D scene at your display's refresh rate, live blur and animated cards."],
-  balanced: ["Balanced", "Lighter scene capped at 30 fps, lower-resolution canvas, no animated card blur."],
-  low: ["Low", "Light animation at 24 fps with fewer particles and no blur. Lowest CPU, GPU and battery use. For a still background, turn on Reduce animations."],
-};
-
-const advanced = {
-  title: "Advanced settings",
+const report = {
+  title: "Report a problem",
   async render(ctx, host) {
-    const { perf } = await import("./perf.js");
-    let st = await loadSettings();
-    const rt = st.runtime || {};
-    const save = async (patch) => { st = await saveSettings(patch); paintStatus(); };
-
-    const modes = ["auto", "high", "balanced", "low"];
-    const modeNote = h("div.note");
-    const paintNote = () => { modeNote.textContent = t("tierDesc_" + st.performance, TIER_INFO[st.performance][1]); };
-    paintNote();
-    host.append(section(t("performance", "Performance mode"),
-      segmented(modes.map((m) => t("tier_" + m, TIER_INFO[m][0])), modes.indexOf(st.performance), (i) => save({ performance: modes[i] }).then(paintNote)),
-      modeNote));
-
-    const live = h("div.boxed");
-    host.append(live);
-    const paintStatus = () => {
-      const hw = perf.hw || {};
-      const s = ctx.scene.stats();
-      live.replaceChildren(
-        h("div.stat-head", h("b", t("runningNow", "Running now")), h("span.badge." + (perf.tier === "high" ? "ok" : perf.tier === "balanced" ? "warn" : ""), t("tier_" + perf.tier, TIER_INFO[perf.tier][0]))),
-        kv([
-          [t("animation", "Animation"), s.static ? t("stillImage", "Still image (no animation loop)") : `${Math.round(s.fps) || "…"} fps${s.target !== 60 ? ` · ${t("cap", "cap")} ${s.target}` : ""}`],
-          [t("frameCost", "Frame cost"), s.static ? "—" : `${s.cost.toFixed(2)} ms · ${s.particles} ${t("particles", "particles")}`],
-          [t("renderer", "Renderer"), `${s.renderer === "webgl" ? "WebGL" : "Canvas 2D"} · ${hw.software ? t("softwareCpu", "software (CPU)") : "GPU"} · ${hw.renderer || "?"}`],
-          [t("engine", "Engine"), rt.gpu_flags || "—"],
-          [t("thisPc", "This PC"), `${hw.cores || "?"} ${t("cores", "CPU cores")}${hw.memory ? ` · ${hw.memory}+ GB` : ""}${hw.battery ? ` · ${t("battery", "battery")} ${Math.round(hw.battery.level * 100)}%${hw.battery.charging ? " (charging)" : ""}` : ""}`],
-          [t("autoPick", "Auto would pick"), `${t("tier_" + (hw.tier || "high"), TIER_INFO[hw.tier || "high"][0])} — ${perf.autoReason || hw.reason || ""}`],
-        ]));
-    };
-    paintStatus();
-    const timer = setInterval(() => (live.isConnected ? paintStatus() : clearInterval(timer)), 1000);
-
-    const anim = ["system", "on", "off"];
-    host.append(section(t("animations", "Animations"),
-      segmented([t("anim_system", "Follow system"), t("anim_on", "On"), t("anim_off", "Off")], anim.indexOf(st.animations), (i) => save({ animations: anim[i] }))));
-
-    const fps = [0, 60, 30];
-    host.append(section(t("fpsLimit", "Frame-rate limit"),
-      segmented([t("fps_display", "Match display"), "60 fps", "30 fps"], fps.indexOf(Number(st.fps_limit)), (i) => save({ fps_limit: fps[i] })),
-      h("div.note", t("fpsNote", "Lower limits save power on laptops and keep fans quiet."))));
-
-    host.append(section(t("tools", "Tools"), h("div.list",
-      row("list", t("logs", "Diagnostics"), t("logsSub", "Error log and export bundle"), () => ctx.push("logs")),
-      row("code", t("apiServer", "REST API"), t("apiServerSub", "Local API, docs and request log"), () => ctx.push("server")))));
-
-    host.append(h("div.btns", h("button.btn.ghost", { onclick: async () => {
-      st = await saveSettings({ performance: "auto", animations: "system", fps_limit: 0, hardware_acceleration: true });
-      toast(t("defaultsRestored", "Settings restored to defaults"), "ok");
-      ctx.rerender();
-    } }, t("resetDefaults", "Reset to defaults"))));
+    const { errors } = await get("/api/v1/logs/errors");
+    const saved = h("div");
+    host.append(lead(t("reportLead", "Something not working? Save a report file and send it to the person who helps you. It has no passwords or personal files in it.")),
+      h("div.btns", h("button.btn", { onclick: async () => {
+        const r = await post("/api/v1/logs/errors/export", {});
+        saved.replaceChildren(h("div.saved", h("span", t("savedAt", "Saved here:"), " ", h("b", r.path)), h("button.btn.ghost", { onclick: () => copyText(r.path) }, t("copy", "Copy"))));
+      } }, t("saveReport", "Save report file"))), saved,
+      section(t("recentProblems", "Recent problems"), errors.length ? h("div.problems", errors.slice(-20).reverse().map((e) => h("div", h("small", new Date(e.timestamp).toLocaleString()), h("span", e.message))))
+        : h("div.empty", t("noProblems", "None. Everything looks fine."))));
   },
 };
 
-const about = {
-  title: "About & shortcuts",
+const help = {
+  title: "Help",
   async render(ctx, host) {
+    const tips = [
+      ["sun", t("tip_fn", "Change brightness"), t("tip_fn_h", "Drag the ring or the bar, or press your Fn brightness keys. The keys change the screen your mouse is on.")],
+      ["monitor", t("tip_switch", "Choose a screen"), t("tip_switch_h", "Press the screen's name at the top right.")],
+      ["moon", t("tip_night", "Tired eyes at night?"), t("tip_night_h", "Turn on Eye comfort, or let Day and night do it by itself.")],
+      ["power", t("tip_tray", "Where is Orbit?"), t("tip_tray_h", "Closing the window keeps Orbit running next to the clock. Right-click its icon there to quit.")],
+      ["info", t("tip_dark", "Brightness does nothing?"), t("tip_dark_h", "Open the menu with the buttons on the monitor and turn on DDC/CI.")],
+    ];
     const a = await get("/api/v1/about");
-    host.append(statBlock({ title: "Orbit Display Studio", note: a.copyright || "", big: `v${a.version}` }));
-    host.append(kv([[t("publisher", "Publisher"), a.publisher], [t("version", "Version"), a.version], [t("platform", "Platform"), a.platform.platform], ["DDC/CI", a.platform.ddc], [t("display", "Display"), a.platform.display], ["GPU", a.platform.gpu], [t("dataFolder", "Data folder"), a.home]]));
-    if (a.platform.notes?.length) host.append(section(t("notes", "Notes"), a.platform.notes.map((n) => h("div.ctl", h("div.note", n)))));
-    host.append(section(t("keyboard", "Keyboard"), kv([
-      ["← → ↑ ↓", t("kbBright", "Adjust brightness when the ring or ruler is focused (Shift = ×10)")],
-      ["Home / End", t("kbEnds", "Brightness 0 / 100")], ["Esc", t("kbEsc", "Back / close sheet")],
-      [t("mouseWheel", "Mouse wheel"), t("kbWheel", "Over the ring or ruler adjusts brightness")]])));
-    if (a.homepage) host.append(h("div.btns", h("a.btn.ghost", { href: a.homepage, target: "_blank", rel: "noopener" }, t("homepage", "Project page & updates"))));
-    host.append(h("p.lead", { style: { marginTop: "16px" } }, t("license", "Open source under the MIT license. Not affiliated with any monitor manufacturer; brand names identify compatible hardware only.")));
+    host.append(h("div.tips", tips.map(([icon, title, text]) => h("div.tip", h("span.ic", svg(icon)), h("div", h("b", title), h("p", text))))),
+      h("p.about", `Orbit Display Studio ${a.version} · ${a.publisher}`),
+      a.homepage ? h("div.btns", h("a.btn.ghost", { href: a.homepage, target: "_blank", rel: "noopener" }, t("homepage", "Website and updates"))) : null);
   },
 };
 
-export const PAGES = {
-  picture, softColor, comfort, hdr, gpuColor, health,
-  gaming, motionLab, modes, crosshair, inputAudio, osdPower,
-  profiles, saveProfile, importProfile, schedule, appRules, hotkeys, integrations,
-  studio, vcpLab, vendors, vendorDetail, vendorEditor, gpu, server, logs, settings, advanced, about,
-};
+export const PAGES = { comfort, picture, hdr, modes, monitor, gaming, crosshair, profiles, saveProfile, schedule, appRules, hotkeys, brightnessKeys, settings, report, help };
+export { lookName };

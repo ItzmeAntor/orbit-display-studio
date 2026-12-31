@@ -15,16 +15,13 @@ class CoalescingWriter:
         self._cond = threading.Condition()
         self._pending: collections.OrderedDict[tuple, dict[str, Any]] = collections.OrderedDict()
         self._busy = False
+        self._current: tuple | None = None
         self._stop = False
-        self._stats = {"enqueued": 0, "coalesced": 0, "executed": 0, "errors": 0, "last_ms": 0.0, "total_ms": 0.0}
         self._thread = threading.Thread(target=self._run, daemon=True, name="OrbitWriter")
         self._thread.start()
 
     def enqueue(self, key: tuple, payload: dict[str, Any]) -> dict[str, Any]:
         with self._cond:
-            self._stats["enqueued"] += 1
-            if key in self._pending:
-                self._stats["coalesced"] += 1
             self._pending[key] = payload
             self._pending.move_to_end(key)
             self._cond.notify_all()
@@ -40,15 +37,16 @@ class CoalescingWriter:
                 self._cond.wait(min(0.05, rem))
         return True
 
-    def stats(self) -> dict[str, Any]:
+    def wait_for(self, key: tuple, timeout: float = 1.5) -> bool:
+        """Wait until nothing is queued or running for ``key`` (so a read can't return the old value)."""
+        deadline = time.monotonic() + timeout
         with self._cond:
-            n = self._stats["executed"]
-            return {
-                "enqueued": self._stats["enqueued"], "coalesced": self._stats["coalesced"], "executed": n,
-                "errors": self._stats["errors"], "pending": len(self._pending), "in_flight": self._busy,
-                "last_write_ms": round(self._stats["last_ms"], 2),
-                "avg_write_ms": round(self._stats["total_ms"] / n, 2) if n else 0.0,
-            }
+            while key in self._pending or self._current == key:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self._cond.wait(rem)
+        return True
 
     def stop(self) -> None:
         with self._cond:
@@ -64,19 +62,13 @@ class CoalescingWriter:
                     return
                 key, payload = self._pending.popitem(last=False)
                 self._busy = True
-            t0 = time.perf_counter()
+                self._current = key
             try:
                 self._execute(key, payload)
-                ms = (time.perf_counter() - t0) * 1000.0
-                with self._cond:
-                    self._stats["executed"] += 1
-                    self._stats["last_ms"] = ms
-                    self._stats["total_ms"] += ms
             except Exception as exc:
-                with self._cond:
-                    self._stats["errors"] += 1
-                self._on_error("writer", f"Background write failed for {key}", str(exc))
+                self._on_error("writer", "A change could not be sent to the monitor", f"{' '.join(map(str, key))}: {exc}")
             finally:
                 with self._cond:
                     self._busy = False
+                    self._current = None
                     self._cond.notify_all()

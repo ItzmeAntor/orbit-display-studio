@@ -106,13 +106,13 @@ STANDARD_CATALOG: dict[int, VCPDefinition] = {d.code: d for d in _STANDARD}
 def parse_vcp_code(code: Any) -> int:
     """Parse ``0xE7`` / ``E7`` / ``231`` / ``231`` int into 0..255."""
     if isinstance(code, bool):
-        raise ValidationError(f"Invalid VCP code: {code!r}")
+        raise ValidationError(f"{code!r} is not a valid setting number")
     if isinstance(code, int):
         val = code
     elif isinstance(code, str):
         s = code.strip()
         if not s:
-            raise ValidationError("VCP code cannot be empty")
+            raise ValidationError("The setting number is empty")
         try:
             if s.lower().startswith("0x"):
                 val = int(s, 16)
@@ -121,11 +121,11 @@ def parse_vcp_code(code: Any) -> int:
             else:
                 val = int(s, 10)
         except ValueError as exc:
-            raise ValidationError(f"Invalid VCP code: {code!r}") from exc
+            raise ValidationError(f"{code!r} is not a valid setting number") from exc
     else:
-        raise ValidationError(f"Unsupported VCP code type: {type(code).__name__}")
+        raise ValidationError(f"{code!r} is not a valid setting number")
     if not 0 <= val <= 255:
-        raise ValidationError(f"VCP code out of range (0..255): {val}")
+        raise ValidationError(f"The setting number must be between 0 and 255 (got {val})")
     return val
 
 
@@ -135,18 +135,20 @@ def parse_input_source(value: Any) -> int:
         alias = INPUT_ALIASES.get(value.strip().lower().replace(" ", ""))
         if alias is not None:
             return alias
-        return parse_vcp_code(value)
+        try:
+            return parse_vcp_code(value)
+        except ValidationError as exc:
+            raise ValidationError(f"Unknown input {value!r}. Use hdmi1, hdmi2, dp1, dp2, usbc or vga.") from exc
     if isinstance(value, bool) or value is None:
-        raise ValidationError(f"Invalid input source: {value!r}")
+        raise ValidationError(f"Unknown input {value!r}")
     v = int(value)
     if not 0 <= v <= 255:
-        raise ValidationError(f"Input source out of range: {v}")
+        raise ValidationError(f"Unknown input {v}")
     return v
 
 
 def generic_definition(code: int) -> VCPDefinition:
     """Definition for a code nobody documented yet."""
     if code >= 0xE0:
-        return D(code, f"Manufacturer 0x{code:02X}", "Manufacturer", "rw", "continuous",
-                 "Manufacturer-specific register (undocumented)", 0, 65535, vendor="Unknown", caution=True)
-    return D(code, f"VCP 0x{code:02X}", "Other", "rw", "continuous", "Unlisted MCCS register", 0, 65535)
+        return D(code, "Maker's own setting", "Manufacturer", "rw", "continuous", "", 0, 65535, vendor="Unknown", caution=True)
+    return D(code, "Other setting", "Other", "rw", "continuous", "", 0, 65535)

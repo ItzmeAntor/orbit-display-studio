@@ -15,11 +15,11 @@ export function h(sel, attrs, ...kids) {
   }
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
+    if (k === "onclick" && el.tagName === "BUTTON") el.addEventListener("click", (e) => runAction(el, () => v(e)));
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "style" && typeof v === "object") {
       for (const [sk, sv] of Object.entries(v)) sk.startsWith("--") ? el.style.setProperty(sk, sv) : (el.style[sk] = sv);
     }
-    else if (k === "html") el.append(svg(v));
     else if (k === "value" && el.tagName === "TEXTAREA") el.value = String(v);
     else if (k in el && k !== "list" && typeof v !== "string") el[k] = v;
     else el.setAttribute(k, v === true ? "" : String(v));
@@ -31,44 +31,62 @@ export function h(sel, attrs, ...kids) {
   return el;
 }
 
+/** Run a button's action: show that it is working, ignore repeat clicks meanwhile, never fail silently. */
+export async function runAction(btn, action) {
+  if (btn.getAttribute("aria-busy") === "true") return;
+  try {
+    const r = action();
+    if (!(r instanceof Promise)) return;
+    btn.setAttribute("aria-busy", "true");
+    await r;
+  } catch (e) {
+    showError(e);
+  } finally {
+    btn.removeAttribute("aria-busy");
+  }
+}
+
+/** Toast an error once, even when several layers handle it. */
+export function showError(e) {
+  if (e?.shown) return;
+  if (e && typeof e === "object") e.shown = true;
+  toast(e?.message || t("actionFailed", "That didn't work. Please try again."), "err");
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = h("textarea", { value: text, style: { position: "fixed", opacity: "0" } });
+    (document.getElementById("sheet") || document.body).append(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (!ok) throw new Error(t("copyFailed", "Couldn't copy. Select the text and press Ctrl+C."));
+  }
+  toast(t("copied", "Copied"), "ok");
+}
+
 const ICONS = {
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-  back: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
-  close: '<path d="M6 6l12 12M18 6L6 18"/>',
-  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.7 1.5-1.5 0-.8-.6-1.2-.6-2 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-5-4-9-9-9z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
-  hdr: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10v4M10 10v4M7 12h3M13 10h1.5a2 2 0 0 1 0 4H13zM18 14v-4h1.2a1.2 1.2 0 0 1 0 2.4H18"/>',
-  gpu: '<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="9" cy="12" r="2.2"/><circle cx="15.5" cy="12" r="2.2"/><path d="M6 17v3M10 17v3M14 17v3M18 17v3"/>',
-  heart: '<path d="M20.8 6.6a5 5 0 0 0-8.8-2 5 5 0 0 0-8.8 2c-.7 5 8.8 12 8.8 12s9.5-7 8.8-12z"/>',
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   target: '<circle cx="12" cy="12" r="8"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>',
   motion: '<path d="M3 12h4M5 8h6M4 16h5"/><circle cx="16" cy="12" r="4"/>',
-  input: '<path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/>',
-  sound: '<path d="M11 5L6 9H3v6h3l5 4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>',
   power: '<path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/>',
   layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
-  box: '<path d="M21 8l-9-5-9 5 9 5zM3 8v8l9 5 9-5V8M12 13v8"/>',
-  code: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-  play: '<path d="M7 4l13 8-13 8z"/>',
-  save: '<path d="M5 3h11l3 3v15H5zM8 3v5h7M8 21v-7h8v7"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
-  upload: '<path d="M12 21V9M7 14l5-5 5 5M4 3h16"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
-  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 
-export function svg(name, extra = "") {
+export function svg(name) {
   const wrap = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   wrap.setAttribute("viewBox", "0 0 24 24");
   wrap.setAttribute("fill", "none");
@@ -77,7 +95,6 @@ export function svg(name, extra = "") {
   wrap.setAttribute("stroke-linecap", "round");
   wrap.setAttribute("stroke-linejoin", "round");
   wrap.setAttribute("aria-hidden", "true");
-  if (extra) wrap.setAttribute("class", extra);
   // Icon markup is a static, trusted constant defined above.
   const tpl = document.createElementNS("http://www.w3.org/2000/svg", "g");
   tpl.innerHTML = ICONS[name] || ICONS.info;
@@ -104,23 +121,28 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = "GET", body, quiet = false } = {}) {
+export async function api(path, { method = "GET", body, quiet = false, timeout = 30000 } = {}) {
   const headers = { Accept: "application/json" };
   if (apiKey) headers["X-API-Key"] = apiKey;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  let res;
+  let res, data;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeout);
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(path, { method, headers, signal: abort.signal, body: body === undefined ? undefined : JSON.stringify(body) });
+    data = (res.headers.get("Content-Type") || "").includes("json") ? await res.json() : await res.text();
   } catch (e) {
-    const err = new ApiError(0, "offline", t("offline", "Orbit's local service is not reachable."));
-    if (!quiet) toast(err.message, "err");
+    const err = abort.signal.aborted
+      ? new ApiError(0, "timeout", t("timedOut", "The monitor took too long to answer. Try again."))
+      : new ApiError(0, "offline", t("offline", "Orbit stopped answering. Close Orbit from the icon next to the clock, then open it again."));
+    if (!quiet) showError(err);
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  const isJson = (res.headers.get("Content-Type") || "").includes("json");
-  const data = isJson ? await res.json() : await res.text();
   if (!res.ok) {
     if (res.status === 401) {
-      const k = prompt(t("apiKeyPrompt", "This Orbit server needs an API key:"));
+      const k = prompt(t("apiKeyPrompt", "This Orbit needs a key:"));
       if (k) {
         apiKey = k;
         sessionStorage.setItem("orbit.key", k);
@@ -128,7 +150,7 @@ export async function api(path, { method = "GET", body, quiet = false } = {}) {
       }
     }
     const err = new ApiError(res.status, data?.error?.code || "error", data?.error?.message || res.statusText);
-    if (!quiet) toast(err.message, "err");
+    if (!quiet) showError(err);
     throw err;
   }
   return data;

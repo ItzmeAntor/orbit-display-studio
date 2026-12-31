@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.3.0 — 2026-12-31
+* New, simpler window: 16 pages in plain words instead of 31. Eye comfort is on the home screen, looks are switched with one press, and every text is available in Bangla.
+* Hold a Fn brightness key and move the mouse: the screen under the mouse takes over at once. Brightness glides instead of jumping.
+* Fixed: turning the brightness ring past 100% made it jump to about 50%.
+* Fixed: a single missed reply could leave a monitor dimmed in software although it showed full brightness.
+* Fixed: eye comfort came off after sleep, replugging, or a resolution or HDR change, and after restarting Orbit. It is put back now.
+* Fixed: after sleep Orbit no longer replaces the brightness you set by hand.
+* Fixed: the day and night schedule could miss a change while the monitor was waking up, and mixed up a night that starts after midnight. Changes to it apply at once.
+* Fixed: looks no longer change your resolution, and closing a game no longer switches the monitor's input.
+* Fixed: looks saved with Bangla or other non-Latin names replaced each other.
+* Fixed: a single letter could be taken as a global shortcut.
+* Fixed: closing a full-screen game could leave the desktop in the game's resolution or HDR mode.
+* Fixed: "Restart now" could bring Orbit back hidden, and starting it twice quickly could run two copies.
+* Fixed: pressing Keep after a second resolution change could still go back to the old one.
+* Fixed: the report file no longer contains web addresses or the Windows user name.
+* Command line: --hdr and --set print the screen name and plain characters; --hdr works with --monitor all.
+* Every page has one switch that really means on or off; the separate "automation engine" is gone.
+* Removed: register lab, vendor pack editor, GPU and API pages, motion lab, Home Assistant, Stream Deck and webhooks, software gamma curves, and eleven unfinished translations.
+
+## 1.2.0 — 2026-12-31
+* New: the laptop's Fn brightness keys follow the mouse. They change the screen the mouse is on, over DDC/CI for external monitors.
+* New: brightness popup in 8 styles (Orbit, Windows, Ring, Vertical, Blocks, Big number, Minimal, Edge line) with theme, color, size and position. Orbit shows its own popup instead of the Windows one; both can be changed in Settings.
+* Fixed: the window opened larger than the screen and partly under the taskbar on scaled displays.
+* Fixed: Orbit kept drawing its 3D background at full speed while hidden in the tray (about 77% of a CPU core on a laptop, now about 3%). An open window uses about a third of what it did, and nothing is drawn behind an open page.
+* Brightness steps reach the monitor twice as fast (one DDC/CI message instead of two).
+* Fixed: registers that a monitor never answers (0xE8 on the Acer SA242Y P1) showed the value of another register. Orbit now recognises them and says the state is unknown.
+* Fixed: Windows closed Orbit when the laptop was unplugged, and after 3 days, if it was started at sign-in.
+* Fixed: a system proxy or VPN client could get between Orbit and its own running copy.
+* Notifications appear at the top so they don't cover the buttons you are using.
+* Fixed: buttons that seemed dead. A click had to wait while Orbit re-read the whole monitor (1 to 4 seconds on many displays); clicks now go first and background reads step aside.
+* Fixed: a button could look selected although the monitor refused or ignored the command. Orbit reads the setting back, tells you, and returns the button to the real value.
+* Fixed: one lost reply from the monitor greyed out a working control. Reads are retried and the last known value is kept.
+* Buttons show when they are working, ignore accidental double clicks, and always report an error.
+* Fixed: Export did nothing in the desktop window.
+* Fixed: turning on the schedule, per-app profiles or hotkeys had no effect until the engine was started by hand, and the engine did not come back after restarting Orbit.
+* Fixed: after a game closed, your own look was not restored. "Go back to my previous look" is the new default.
+* Fixed: waking from sleep could replace the resolution and refresh rate you had chosen.
+* Fixed: a damaged settings or automation file was silently reset. Orbit now recovers from a backup and keeps the damaged file.
+* Fixed: a profile was reported as applied even when every change failed.
+* Fixed: Eye comfort ignored the color temperature on monitors with their own blue-light filter.
+* Fixed: opening Orbit twice started two copies competing for the monitor; the second start now opens the running window.
+
 ## 1.1.3 — 2026-11-24
 * Fixed: in **Low** performance mode the 3D background stayed frozen even with Animations turned on. Low now animates lightly (24 fps, fewer particles, no blur, ~0.3 ms per frame); only **Reduce animations** shows a still background.
 

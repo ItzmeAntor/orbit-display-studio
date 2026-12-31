@@ -1,27 +1,30 @@
-"""Automation: per-app profiles, day/night schedule, hotkeys, wake recovery, OSD events, webhooks, integrations."""
+"""Automation: per-app profiles, day/night schedule, hotkeys, wake recovery and on-screen messages.
+
+The background engine has no switch of its own: it runs while one of these features needs it."""
 
 from __future__ import annotations
 
 import collections
 import copy
-import json
+import re
 import threading
 import time
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..core.models import ValidationError
-from .paths import APP_NAME, VERSION
+from ..core.models import NotFoundError, ValidationError
+from .brightness_keys import BrightnessKeys
+from .jsonfile import load_json, save_json
+
+PREVIOUS_LOOK = "__previous__"  # app rules: go back to whatever was on screen before the app came to front
 
 
 def default_config() -> dict[str, Any]:
     return {
-        "enabled": False,
-        "wake_recovery": {"enabled": True, "settle_delay_sec": 2.0, "reapply_last_profile": True, "restore_max_refresh": True},
+        "wake_recovery": {"settle_delay_sec": 2.0, "restore_max_refresh": True},
         "app_rules": {
-            "enabled": False, "dwell_sec": 1.5, "poll_interval_sec": 0.5, "default_profile": "Native Max Refresh",
+            "enabled": False, "dwell_sec": 1.5, "poll_interval_sec": 0.5, "default_profile": PREVIOUS_LOOK,
             "rules": [
                 {"app": "VALORANT-Win64-Shipping.exe", "profile": "Competitive", "enabled": True},
                 {"app": "cs2.exe", "profile": "Competitive", "enabled": True},
@@ -45,16 +48,47 @@ def default_config() -> dict[str, Any]:
                 {"id": 5, "combo": "Ctrl+Alt+C", "action": "crosshair_toggle", "params": {}, "enabled": True},
             ],
         },
-        "webhooks": {"enabled": False, "urls": [], "events": ["profile_applied", "hdr_changed", "topology_recovery", "hotkey_triggered", "schedule_phase"]},
+        "brightness_keys": {"enabled": True, "step": 10, "hide_system_popup": True},
+        "popup": {"style": "orbit", "theme": "dark", "color": "auto", "position": "auto", "size": "medium", "show_name": True},
     }
 
 
 def _merge(dst: dict[str, Any], src: dict[str, Any]) -> None:
     for k, v in src.items():
-        if isinstance(v, dict) and isinstance(dst.get(k), dict):
-            _merge(dst[k], v)
+        if isinstance(dst.get(k), dict):
+            if isinstance(v, dict):  # anything else would replace a whole block of settings by accident
+                _merge(dst[k], v)
         else:
             dst[k] = v
+
+
+def _upgrade(old: dict[str, Any]) -> dict[str, Any]:
+    """Settings saved by an older version, without what no longer exists."""
+    new = {k: copy.deepcopy(v) for k, v in old.items() if k in default_config()}
+    wake = new.get("wake_recovery")
+    if isinstance(wake, dict):
+        if wake.pop("enabled", True) is False:
+            wake["restore_max_refresh"] = False
+        wake.pop("reapply_last_profile", None)
+    keys = new.get("hotkeys")
+    if isinstance(keys, dict) and isinstance(keys.get("bindings"), list):
+        keys["bindings"] = [b for b in keys["bindings"] if isinstance(b, dict) and b.get("action") in ACTIONS]
+    rules = new.get("app_rules")
+    if isinstance(rules, dict):
+        rules.pop("default_profile", None)  # written by 1.1.3 without being asked, and no page shows it any more
+    if old.get("enabled") is False:  # the old main switch: what it held back must not start with the update
+        for k in ("schedule", "app_rules", "hotkeys"):
+            if isinstance(new.get(k), dict):
+                new[k]["enabled"] = False
+    return new
+
+
+def _usable_combo(combo: str) -> bool:
+    """A shortcut needs Ctrl, Alt or Win, or it would take a normal key away from every other program. F1-F12 are fine alone."""
+    parts = [p.strip().upper() for p in str(combo).split("+") if p.strip()]
+    if not parts or parts[-1] in ("CTRL", "CONTROL", "ALT", "SHIFT", "WIN", "SUPER", "META", "CMD"):
+        return False
+    return bool({"CTRL", "CONTROL", "ALT", "WIN", "SUPER", "META", "CMD"} & set(parts[:-1])) or bool(re.fullmatch(r"F([1-9]|1[0-2])", parts[-1]))
 
 
 def _hhmm(s: Any, default: int) -> int:
@@ -65,7 +99,10 @@ def _hhmm(s: Any, default: int) -> int:
         return default
 
 
-ACTIONS = ("brightness_delta", "brightness_set", "apply_profile", "toggle_hdr", "kvm_switch", "crosshair_toggle", "input", "power_off")
+ACTIONS = ("brightness_delta", "apply_profile", "crosshair_toggle")
+SCHEDULE_EVERY = 30.0   # seconds between two looks at the clock
+IDLE_EVERY = 30.0       # nothing to watch: only remember the resolution now and then
+SETTLE = 12.0           # how long Windows may shuffle resolutions after a wake-up or a replug
 
 
 class Automation:
@@ -74,170 +111,242 @@ class Automation:
         self.path = Path(config_path)
         self._lock = threading.RLock()
         self.config = default_config()
-        if self.path.exists():
-            try:
-                loaded = json.loads(self.path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    _merge(self.config, loaded)
-            except Exception:
-                pass
+        loaded, problem = load_json(self.path)
+        if loaded:
+            _merge(self.config, _upgrade(loaded))
+        if problem:
+            self.s.log_error("automation", problem)
         self.running = False
+        self._closed = False
         self._stop = threading.Event()
-        self._threads: list[threading.Thread] = []
-        self._hotkeys: list[int] = []
+        self._wake = threading.Event()          # makes the background thread look again at once
+        self._refused: list[str] = []           # shortcuts Orbit doesn't register because they would block a normal key
         self._osd_seq = 0
+        self.on_osd: Any = None  # the desktop shell draws key presses at once instead of on its next check
         self._osd: collections.deque[dict[str, Any]] = collections.deque(maxlen=120)
         self._cand_app, self._cand_since = "", 0.0
         self._rule_app, self._rule_profile = "", ""
-        self._phase = ""
-        self._recovery: dict[str, str] = {"at": "", "reason": ""}
+        self._told_gone: set[tuple[str, str]] = set()  # (app, look) of rules already reported because the look is gone
+        self._phase = ""                        # part of the day that was applied last
+        self._phase_done: set[str] = set()      # monitors that really got it; the others are tried again
+        self._phase_told = False
+        self._schedule_lock = threading.Lock()
+        self._schedule_gen = 0                  # goes up when the schedule is edited
+        self._last_schedule = -1e9
         self._recovery_timer: threading.Timer | None = None
+        self._recovery_reason = ""
+        self._apply_lock = threading.Lock()     # one app-rule switch at a time, without blocking status()
+        self._before: dict[str, Any] | None = None  # look to return to when the app closes
+        self._modes: dict[str, tuple[int, int, int]] = {}  # last mode the user was really using, per monitor
+        self._known_ids: set[str] = set()
+        self._unsettled_until = 0.0
         self._evt_stop: threading.Event | None = None
+        self._evt_thread: threading.Thread | None = None
+        self._evt_lock = threading.Lock()
         self.active_profile = ""
+        self.keys = BrightnessKeys(studio)
 
     # ------------------------------------------------------------------ config
     def _save(self) -> None:
         try:
-            self.path.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
-        except OSError:
-            pass
+            save_json(self.path, self.config)
+        except OSError as exc:
+            self.s.log_error("automation", "Automation settings could not be saved", str(exc))
 
     def status(self) -> dict[str, Any]:
+        try:
+            front = self.s.platform.system.foreground_app()
+        except Exception:
+            front = ""
         with self._lock:
             return {
                 "running": self.running, "config": copy.deepcopy(self.config), "active_profile": self.active_profile,
-                "active_app": self._rule_app, "active_app_profile": self._rule_profile, "schedule_phase": self._phase,
-                "last_recovery": dict(self._recovery), "registered_hotkeys": list(self._hotkeys),
-                "hotkeys_supported": self.s.platform.system.supports_hotkeys, "osd_head": self._osd_seq,
-                "actions": list(ACTIONS),
+                "schedule_phase": self._phase, "front_app": front,
+                "brightness_keys_supported": self.keys.supported, "brightness_keys_running": self.keys.running,
+                "hotkeys_supported": self.s.platform.system.supports_hotkeys,
+                "hotkeys_failed": [*self._refused, *getattr(self.s.platform.system, "failed_hotkeys", [])] if self.config["hotkeys"].get("enabled") else [],
             }
 
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(patch, dict):
-            raise ValidationError("Automation patch must be a JSON object")
+            raise ValidationError("Automation settings must be a JSON object")
+        patch = {k: v for k, v in patch.items() if k in self.config}
+        self._check_combos(patch.get("hotkeys"))
         with self._lock:
+            before = self._schedule_now()
             _merge(self.config, patch)
             self._save()
-            want = bool(self.config.get("enabled"))
-        if "enabled" in patch:
-            (self.start if want else self.stop)()
-        elif self.running:
+            if "schedule" in patch and self._schedule_now() != before:
+                self._forget_phase()
+                self._schedule_gen += 1
+            if not self.config["app_rules"].get("enabled"):
+                self._rule_app = self._rule_profile = ""
+                self._before = None
+        if "brightness_keys" in patch:
+            self.keys.sync()
+        if patch and set(patch) <= {"brightness_keys", "popup"}:
+            return self.status()
+        self._sync_engine()
+        if "hotkeys" in patch:
             self._restart_events()
+        self._wake.set()
         return self.status()
 
-    # ------------------------------------------------------------------ OSD + webhooks
-    def osd(self, title: str, subtitle: str = "", *, value: Any = None, source: str = "automation") -> dict[str, Any]:
+    def _check_combos(self, patch: Any) -> None:
+        rows = patch.get("bindings") if isinstance(patch, dict) else None
+        if rows is None:
+            return
+        if not isinstance(rows, list) or not all(isinstance(b, dict) for b in rows):
+            raise ValidationError("The list of shortcuts is not valid")
+        known = {str(b.get("combo", "")) for b in self.config["hotkeys"].get("bindings", [])}
+        for combo in (str(b.get("combo") or "") for b in rows):
+            if combo and combo not in known and not _usable_combo(combo):
+                raise ValidationError(f"'{combo}' can't be a shortcut on its own. Use Ctrl or Alt together with another key, for example Ctrl+Alt+G.")
+
+    # ------------------------------------------------------------------ on-screen messages
+    def osd(self, title: str, subtitle: str = "", *, value: Any = None, source: str = "automation",
+            rect: tuple[int, int, int, int] | None = None) -> dict[str, Any]:
         with self._lock:
             self._osd_seq += 1
             ev = {"id": self._osd_seq, "timestamp": datetime.now(timezone.utc).isoformat(), "title": title,
-                  "subtitle": subtitle, "value": value, "source": source}
+                  "subtitle": subtitle, "value": value, "source": source, "popup": rect is not None}
             self._osd.append(ev)
-            return ev
+        if self.on_osd is not None and rect is not None:
+            self.on_osd(ev, rect)
+        return ev
 
     def osd_events(self, since_id: int = 0) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(e) for e in self._osd if e["id"] > int(since_id)]
 
-    def webhook(self, event: str, payload: dict[str, Any]) -> None:
-        with self._lock:
-            wh = self.config.get("webhooks", {})
-            if not wh.get("enabled"):
-                return
-            urls = [str(u).strip() for u in wh.get("urls") or [] if str(u).strip().startswith(("http://", "https://"))]
-            allowed = set(wh.get("events") or [])
-        if not urls or (allowed and event not in allowed):
-            return
-        body = json.dumps({"event": event, "timestamp": datetime.now(timezone.utc).isoformat(), "payload": payload}).encode()
-
-        def _send(url: str) -> None:
-            try:
-                req = urllib.request.Request(url, data=body, method="POST",
-                                             headers={"Content-Type": "application/json", "User-Agent": f"OrbitDisplay/{VERSION}"})
-                with urllib.request.urlopen(req, timeout=3):
-                    pass
-            except Exception as exc:
-                self.s.log_error("webhook", f"Webhook POST failed: {url}", str(exc))
-
-        for u in urls:
-            threading.Thread(target=_send, args=(u,), daemon=True).start()
-
     # ------------------------------------------------------------------ lifecycle
+    def _needed(self) -> bool:
+        c = self.config
+        return any(c[k].get("enabled") for k in ("schedule", "app_rules", "hotkeys")) or bool(c["wake_recovery"].get("restore_max_refresh"))
+
+    def _sync_engine(self) -> None:
+        """Run exactly while a feature needs it."""
+        if self._needed():
+            self.start()
+        else:
+            self.stop()
+
     def start(self) -> dict[str, Any]:
         with self._lock:
-            if self.running:
+            if self.running or self._closed:
                 return self.status()
             self.running = True
-            self.config["enabled"] = True
-            self._save()
-            self._stop.clear()
-            poll = threading.Thread(target=self._poll, daemon=True, name="OrbitAutomation")
-            poll.start()
-            self._threads = [poll]
-        self._restart_events()
+            self._stop = threading.Event()  # a fresh event: the old background thread keeps seeing its own "stop"
+            threading.Thread(target=self._poll, args=(self._stop,), daemon=True, name="OrbitAutomation").start()
+        if self._evt_thread is None:
+            self._restart_events()
         return self.status()
+
+    def resume(self) -> bool:
+        """Called once when Orbit starts. The brightness keys and the display events don't need the engine."""
+        self.keys.sync()
+        # The schedule builds on the tint that is on screen, so the remembered one has to be drawn first.
+        hold = self._unsettled_until = time.monotonic() + SETTLE
+        self._sync_engine()
+        if self._evt_thread is None:
+            self._restart_events()
+        threading.Thread(target=self._first_look, args=(hold,), daemon=True, name="OrbitTint").start()
+        return self.running
+
+    def _first_look(self, hold: float) -> None:
+        try:
+            self.s.reapply_tint()
+            with self._lock:
+                self._known_ids |= {m.monitor_id for m in self.s.known_monitors()}
+        except Exception as exc:
+            self.s.log_error("automation", "The tint could not be put back", str(exc))
+        finally:
+            if self._unsettled_until == hold:  # otherwise the screens changed meanwhile, and that has its own wait
+                self._unsettled_until = 0.0
+                self._wake.set()
 
     def stop(self) -> dict[str, Any]:
         with self._lock:
-            self.running = False
-            self.config["enabled"] = False
-            self._save()
-            self._stop.set()
-            if self._recovery_timer:
-                self._recovery_timer.cancel()
-        self._restart_events()
+            if self.running:
+                self.running = False
+                self._stop.set()
+                self._wake.set()
+                self._rule_app = self._rule_profile = ""
+                self._before = None
+                self._forget_phase()
         return self.status()
 
     def shutdown(self) -> None:
-        self._stop.set()
+        self._closed = True
+        self.keys.stop()
+        with self._lock:
+            self.running = False
+            self._stop.set()
+            self._wake.set()
+            if self._recovery_timer:
+                self._recovery_timer.cancel()
         if self._evt_stop is not None:
             self._evt_stop.set()
         self.s.platform.system.wake_event_loop()
-        if self._recovery_timer:
-            self._recovery_timer.cancel()
 
     def _restart_events(self) -> None:
+        """Listen for shortcuts, wake-ups and display changes. Always on: the tint and the monitor list need the last two."""
         sys_hooks = self.s.platform.system
-        if self._evt_stop is not None:
-            self._evt_stop.set()
-        sys_hooks.wake_event_loop()
-        for t in self._threads[1:]:
-            t.join(timeout=1.0)
-        self._threads = self._threads[:1]
-        if not self.running:
-            return
-        stop_evt = threading.Event()
-        self._evt_stop = stop_evt
-
-        def _loop() -> None:
+        with self._evt_lock:
+            if self._evt_stop is not None:
+                self._evt_stop.set()
+            sys_hooks.wake_event_loop()
+            if self._evt_thread is not None:
+                self._evt_thread.join(timeout=1.0)
+            if self._closed:
+                return
+            stop_evt = self._evt_stop = threading.Event()
             with self._lock:
-                hk = self.config.get("hotkeys", {})
-                binds = [(int(b["id"]), str(b["combo"])) for b in hk.get("bindings", []) if hk.get("enabled") and b.get("enabled", True)]
-            try:
-                self._hotkeys = sys_hooks.run_event_loop(binds, self._on_hotkey, self._on_topology, stop_evt)
-            except Exception as exc:
-                self.s.log_error("automation", "Event loop failed", str(exc))
+                hk = self.config["hotkeys"]
+                rows = [b for b in hk.get("bindings", []) if hk.get("enabled") and b.get("enabled", True) and b.get("combo")]
+                self._refused = [str(b["combo"]) for b in rows if not _usable_combo(b["combo"])]
+                binds = [(b.get("id"), str(b["combo"])) for b in rows if _usable_combo(b["combo"])]
 
-        t = threading.Thread(target=_loop, daemon=True, name="OrbitEvents")
-        t.start()
-        self._threads.append(t)
+            def _loop() -> None:
+                try:
+                    sys_hooks.run_event_loop([(int(i), c) for i, c in binds], self._on_hotkey, self._on_topology, stop_evt)
+                except Exception as exc:
+                    self.s.log_error("automation", "Event loop failed", str(exc))
 
-    def _poll(self) -> None:
-        last_sched = 0.0
-        while not self._stop.is_set():
+            self._evt_thread = threading.Thread(target=_loop, daemon=True, name="OrbitEvents")
+            self._evt_thread.start()
+
+    def _poll(self, stop: threading.Event) -> None:
+        last_modes = -1e9
+        while not stop.is_set():
+            self._wake.clear()
+            interval = IDLE_EVERY
             try:
+                if time.monotonic() >= max(last_modes + 5.0, self._unsettled_until):
+                    last_modes = time.monotonic()
+                    self.remember_modes()
                 with self._lock:
                     apps = bool(self.config["app_rules"].get("enabled"))
                     sched = bool(self.config["schedule"].get("enabled"))
-                    interval = max(0.25, float(self.config["app_rules"].get("poll_interval_sec", 0.5)))
+                    if apps:
+                        interval = max(0.25, float(self.config["app_rules"].get("poll_interval_sec", 0.5)))
                 if apps:
                     self.evaluate_app_rules(bypass_dwell=False)
-                if sched and time.monotonic() - last_sched >= 30.0:
-                    last_sched = time.monotonic()
-                    self.evaluate_schedule()
+                if sched:
+                    # Not while the monitors are still waking up: they would miss the change.
+                    ready = max(self._unsettled_until, self._last_schedule + SCHEDULE_EVERY)
+                    if time.monotonic() >= ready:
+                        self._last_schedule = time.monotonic()
+                        self.evaluate_schedule()
+                        ready = max(self._unsettled_until, self._last_schedule + SCHEDULE_EVERY)
+                    interval = min(interval, max(0.1, ready - time.monotonic()))
             except Exception as exc:
                 self.s.log_error("automation", "Automation tick failed", str(exc))
                 interval = 2.0
-            self._stop.wait(interval)
+            before = time.time()
+            self._wake.wait(interval)
+            if time.time() - before > interval + 20.0 and not stop.is_set():  # the PC was asleep, in case nobody told us
+                self._on_topology("power_resume")
 
     # ------------------------------------------------------------------ hooks
     def _on_hotkey(self, hk_id: int) -> None:
@@ -250,73 +359,105 @@ class Automation:
                 return
 
     def _on_topology(self, reason: str) -> None:
-        if self.config.get("wake_recovery", {}).get("enabled", True):
-            self.recover(delay_sec=float(self.config["wake_recovery"].get("settle_delay_sec", 2.0)), reason=reason)
+        self.s._invalidate_monitors()  # the next key press must see the real screens
+        self._unsettled_until = time.monotonic() + SETTLE
+        self.recover(delay_sec=max(0.5, float(self.config["wake_recovery"].get("settle_delay_sec", 2.0))), reason=reason)
+
+    def remember_modes(self, *, force: bool = False) -> None:
+        """Remember the resolution and refresh rate in use, so recovery restores that and not the maximum."""
+        if not force and (time.monotonic() < self._unsettled_until or self._recovery_timer is not None):
+            return
+        mons = self.s.list_monitors(fast=True)
+        modes = {}
+        for m in mons:
+            try:
+                c = self.s.platform.display.current_mode(m.device_name)
+                modes[m.monitor_id] = (int(c.width), int(c.height), int(round(c.refresh_rate)))
+            except Exception:
+                continue
+        with self._lock:
+            self._modes.update(modes)
+            self._known_ids = {m.monitor_id for m in mons}
 
     # ------------------------------------------------------------------ actions
     def trigger(self, action: str, params: dict[str, Any] | None = None, *, source: str = "api") -> dict[str, Any]:
         p = dict(params or {})
         act = (action or "").strip().lower()
         mon = p.get("monitor_id")
-        if act in ("brightness_delta", "brightness_set"):
-            cur = int(self.s.get_brightness(mon).get("brightness", 50))
-            target = cur + int(p.get("delta", 10)) if act == "brightness_delta" else int(p.get("value", cur))
+        if act == "brightness_delta":
+            target = int(self.s.get_brightness(mon).get("brightness", 50)) + int(p.get("delta", 10))
             target = max(0, min(100, target))
             ok, msg = self.s.set_brightness(mon, target)
-            ev = self.osd("Brightness", f"{target}%", value=target, source=source)
-            self.webhook("hotkey_triggered", {"action": act, "brightness": target})
+            m = self.s.get_monitor(mon)
+            ev = (self.osd(m.friendly_name, f"{target}%", value=target, source=source, rect=tuple(m.rect)) if ok
+                  else self.osd("Brightness not changed", f"{m.friendly_name} did not answer", source=source))
             return {"ok": ok, "message": msg, "brightness": target, "osd": ev}
         if act == "apply_profile":
             name = str(p.get("profile") or "Native Max Refresh")
             res = self.s.apply_profile(name, mon)
-            return {"ok": res["ok"], "profile": name, "result": res, "osd": self.osd("Profile", name, value=name, source=source)}
-        if act == "toggle_hdr":
-            m = self.s.get_monitor(mon)
-            ok, msg = self.s.set_hdr(m.monitor_id, not m.hdr_enabled)
-            return {"ok": ok, "message": msg, "osd": self.osd("HDR", "On" if not m.hdr_enabled else "Off", source=source)}
-        if act in ("kvm_switch", "input"):
-            res = self.s.kvm_switch(mon, input_source=p.get("input_source", "hdmi1"), mute_audio=p.get("mute_audio"),
-                                    dim_internal_pct=p.get("dim_internal_pct"))
-            return {"ok": res["ok"], "result": res, "osd": self.osd("Input", str(res.get("input_label")), source=source)}
+            ev = self.osd("Profile" if res["ok"] else "Profile not applied", name if res["ok"] else f"{name}: the monitor did not answer",
+                          value=name, source=source)
+            return {"ok": res["ok"], "profile": name, "result": res, "osd": ev}
         if act == "crosshair_toggle":
             cur = self.s.get_crosshair()
             nxt = self.s.set_crosshair({"enabled": not cur["enabled"]})
             return {"ok": True, "crosshair": nxt, "osd": self.osd("Crosshair", "On" if nxt["enabled"] else "Off", source=source)}
-        if act == "power_off":
-            res = self.s.set_control(mon, "power", 4, confirm=True)
-            return {"ok": res["ok"], "result": res}
         raise ValidationError(f"Unknown action '{action}'. Allowed: {', '.join(ACTIONS)}")
 
     def recover(self, *, delay_sec: float = 2.0, reason: str = "manual") -> dict[str, Any]:
+        """After a wake-up, a replug or a mode change: bring back what Windows dropped (resolution, then tint)."""
+        with self._lock:
+            # Waking up also raises "display changed" events; they must not hide that we resumed from sleep.
+            why = "power_resume" if self._recovery_timer is not None and self._recovery_reason == "power_resume" else reason
+
         def _run() -> dict[str, Any]:
-            self.s.list_monitors(refresh=True)
-            cfg = self.config.get("wake_recovery", {})
-            reapplied = None
-            if cfg.get("reapply_last_profile") and self.active_profile:
-                try:
-                    self.s.apply_profile(self.active_profile)
-                    reapplied = self.active_profile
-                except Exception as exc:
-                    self.s.log_error("recovery", "Profile re-apply failed", str(exc))
-            elif cfg.get("restore_max_refresh"):
-                for m in self.s.list_monitors():
-                    try:
-                        self.s.apply_native_max(m.monitor_id)
-                    except Exception:
-                        pass
-            ts = datetime.now(timezone.utc).isoformat()
+            mons = self.s.list_monitors(refresh=True, fast=True)
             with self._lock:
-                self._recovery = {"at": ts, "reason": reason}
-            self.osd("Display recovery", reason.replace("_", " "), source="recovery")
-            self.webhook("topology_recovery", {"reason": reason, "timestamp": ts})
-            return {"ok": True, "reason": reason, "timestamp": ts, "reapplied_profile": reapplied}
+                self._recovery_timer = None
+                ids = {m.monitor_id for m in mons}
+                appeared, self._known_ids = ids - self._known_ids, ids
+            # Same monitors as before: somebody changed the resolution or HDR on purpose. Leave that alone.
+            on_purpose = why == "display_change" and not appeared
+            restored, wanted = [], dict(self._modes)  # a copy: every set_mode below refreshes the original
+            if self.config["wake_recovery"].get("restore_max_refresh") and not on_purpose:
+                for m in mons:
+                    mode = wanted.get(m.monitor_id)
+                    if mode is None or (why == "display_change" and m.monitor_id not in appeared):
+                        continue
+                    try:
+                        if ((m.width, m.height) != mode[:2] or abs(m.refresh_hz - mode[2]) > 1.0) and self.s.set_mode(
+                                m.monitor_id, width=mode[0], height=mode[1], refresh_rate=mode[2])[0]:
+                            restored.append(m.monitor_id)
+                    except Exception as exc:
+                        self.s.log_error("recovery", f"Mode restore failed on {m.monitor_id}", str(exc))
+            tinted = self.s.reapply_tint()
+            self._unsettled_until = 0.0
+            self._last_schedule = -1e9  # a monitor that just came back may still need this part of the day
+            self._wake.set()
+            out: dict[str, Any] = {"ok": True, "reason": why, "restored_modes": restored, "tint": tinted}
+            if on_purpose:
+                out["skipped"] = "no monitor was reconnected"
+            if restored:
+                self.osd("Screens are back", "Your resolution was restored", source="recovery")
+            return out
 
         if delay_sec <= 0:
             return _run()
+
+        def _later() -> None:
+            try:
+                _run()
+            except Exception as exc:
+                self._unsettled_until = 0.0
+                self.s.log_error("recovery", "Restoring the screens failed", str(exc))
+
         with self._lock:
             if self._recovery_timer:
                 self._recovery_timer.cancel()
-            self._recovery_timer = threading.Timer(float(delay_sec), _run)
+            if self._closed:
+                return {"ok": False, "scheduled": False, "reason": reason}
+            self._recovery_reason = why
+            self._recovery_timer = threading.Timer(float(delay_sec), _later)
             self._recovery_timer.daemon = True
             self._recovery_timer.start()
         return {"ok": True, "scheduled": True, "delay_sec": delay_sec, "reason": reason}
@@ -325,6 +466,8 @@ class Automation:
         with self._lock:
             cfg = copy.deepcopy(self.config["app_rules"])
         current = (app if app is not None else self.s.platform.system.foreground_app()).strip()
+        if not current and app is None:  # nothing in front (lock screen, window switching): not a decision
+            return {"switched": False, "app": "", "profile": self.active_profile}
         low = current.lower()
         rule = next((r for r in cfg.get("rules", []) if r.get("enabled", True) and str(r.get("app") or r.get("exe") or "").strip()
                      and str(r.get("app") or r.get("exe")).strip().lower() in (low, low.removesuffix(".exe"))), None)
@@ -333,88 +476,140 @@ class Automation:
             if low != self._cand_app.lower():
                 self._cand_app, self._cand_since = current, now
             waited = now - self._cand_since
-            if not bypass_dwell and waited < float(cfg.get("dwell_sec", 1.5)):
-                return {"switched": False, "pending": True, "app": current, "dwell_elapsed": round(waited, 2)}
-            if rule is not None:
-                prof = str(rule.get("profile", ""))
-                if prof and prof != self._rule_profile:
-                    self.s.apply_profile(prof, rule.get("monitor_id"))
-                    self._rule_app, self._rule_profile = current, prof
-                    self.osd("Auto profile", f"{current} → {prof}", value=prof, source="app_rule")
-                    return {"switched": True, "app": current, "profile": prof}
-                return {"switched": False, "app": current, "profile": self._rule_profile}
-            default = str(cfg.get("default_profile") or "")
-            if self._rule_profile and default and self._rule_profile != default:
-                self.s.apply_profile(default)
-                self._rule_app = self._rule_profile = ""
-                self.osd("Auto profile restored", default, value=default, source="app_rule")
-                return {"switched": True, "app": current, "profile": default, "restored_default": True}
-            return {"switched": False, "app": current, "profile": self.active_profile}
+        if not bypass_dwell and waited < float(cfg.get("dwell_sec", 1.5)):
+            return {"switched": False, "pending": True, "app": current, "dwell_elapsed": round(waited, 2)}
+        # Talking to the monitor takes a while, so it happens outside self._lock (status() stays instant).
+        with self._apply_lock:
+            if rule is not None and self._look_exists(current, str(rule.get("profile", ""))):
+                return self._enter_rule(current, rule)
+            return self._leave_rule(current, str(cfg.get("default_profile") or ""))
 
-    def evaluate_schedule(self, *, force: bool = False, now: datetime | None = None) -> dict[str, Any]:
+    def _look_exists(self, app: str, look: str) -> bool:
+        """A rule whose look was deleted counts as no rule."""
+        if not look or look == self._rule_profile:
+            return True
+        try:
+            self.s.profiles.get(look)
+            return True
+        except NotFoundError:
+            if (app, look) not in self._told_gone:
+                self._told_gone.add((app, look))
+                self.s.log_error("app_rule", f"The look '{look}' for {app} no longer exists", "Pick another look in Games and apps")
+            return False
+
+    def forget_look(self, name: str) -> None:
+        """This look was deleted: don't name it as the one in use any more."""
+        low = name.strip().lower()
+        with self._lock:
+            if self.active_profile.lower() == low:
+                self.active_profile = ""
+            if self._before is not None and self._before["profile"].lower() == low:
+                self._before["profile"] = ""
+
+    def _enter_rule(self, current: str, rule: dict[str, Any]) -> dict[str, Any]:
+        prof = str(rule.get("profile", ""))
+        if not prof or prof == self._rule_profile:
+            return {"switched": False, "app": current, "profile": self._rule_profile}
+        if not self._rule_profile:  # coming from the desktop: remember the look to return to
+            try:
+                snap = self.s.snapshot(rule.get("monitor_id"))
+                # The game is already in front, so the resolution and HDR may be its own and not the desktop's.
+                snap["hdr_enabled"] = None
+                if not self.s.sets_mode(self.s.profiles.get(prof)):
+                    snap["display_mode"] = {}
+                self._before = {"profile": self.active_profile, "snapshot": snap,
+                                "crosshair": self.s.get_crosshair(), "phase": self._phase}
+            except Exception as exc:
+                self._before = None
+                self.s.log_error("app_rule", "Could not remember the current look", str(exc))
+        res = self.s.apply_profile(prof, rule.get("monitor_id"))
+        with self._lock:
+            self._rule_app, self._rule_profile = current, prof
+        self.osd("Auto profile", f"{current} → {prof}", value=prof, source="app_rule")
+        return {"switched": True, "app": current, "profile": prof, "ok": bool(res.get("ok"))}
+
+    def _leave_rule(self, current: str, default: str) -> dict[str, Any]:
+        used = self._rule_profile
+        if not used:
+            return {"switched": False, "app": current, "profile": self.active_profile}
+        # Empty means the look was deleted while the app was open. That is no choice of another look.
+        before, own_choice = self._before, self.active_profile not in (used, "")
+        if before is not None and not own_choice and default in ("", PREVIOUS_LOOK):
+            if "crosshair" in before:  # only once: the user may switch it on again while the monitor is away
+                self.s.set_crosshair(before.pop("crosshair"))
+            try:
+                for look_again in (False, True):  # the known list first, it costs nothing while the monitor stays away
+                    self.s.get_monitor(before["snapshot"]["monitor_id"], refresh=look_again)
+            except NotFoundError:  # unplugged: tried again until it is back
+                return {"switched": False, "app": current, "profile": self.active_profile}
+        with self._lock:
+            self._rule_app = self._rule_profile = ""
+            self._before = None
+        if own_choice:  # the user picked another look while the app was open: keep it
+            return {"switched": False, "app": current, "profile": self.active_profile}
+        if default and default != PREVIOUS_LOOK:
+            if default == used:
+                return {"switched": False, "app": current, "profile": used}
+            self.s.apply_profile(default)
+            self.osd("Auto profile restored", default, value=default, source="app_rule")
+            return {"switched": True, "app": current, "profile": default, "restored_default": True}
+        if before is None:
+            return {"switched": False, "app": current, "profile": self.active_profile}
+        self.s.restore_look(before["snapshot"])
+        if self._phase != before["phase"]:  # evening or night began meanwhile: the old look is too bright now
+            with self._lock:
+                self._forget_phase()
+        self.active_profile = before["profile"]
+        self.osd("Previous look restored", before["profile"], source="app_rule")
+        return {"switched": True, "app": current, "profile": before["profile"], "restored_previous": True}
+
+    def _forget_phase(self) -> None:
+        self._phase, self._phase_done, self._phase_told = "", set(), False
+        self._last_schedule = -1e9
+
+    def _schedule_now(self, now: datetime | None = None) -> tuple[bool, str, dict[str, Any]]:
+        """(switched on, part of the day, its settings)"""
         t = now or datetime.now()
         mins = t.hour * 60 + t.minute
         with self._lock:
             sc = copy.deepcopy(self.config["schedule"])
-        d, e, n = _hhmm(sc.get("day_start"), 420), _hhmm(sc.get("evening_start"), 1110), _hhmm(sc.get("night_start"), 1290)
-        phase = "day" if d <= mins < e else ("evening" if e <= mins < n else "night")
-        target = dict(sc.get(phase) or {})
-        if not force and phase == self._phase:
-            return {"applied": False, "phase": phase, **target}
-        bright = int(target.get("brightness", 70))
-        sync = self.s.sync_brightness(bright)
-        comfort = []
-        for m in self.s.list_monitors():
-            try:
-                comfort.append(self.s.apply_comfort(m.monitor_id, int(target.get("low_blue_light", 0)), int(target.get("color_temp_k", 6500))))
-            except Exception as exc:
-                comfort.append({"monitor_id": m.monitor_id, "ok": False, "message": str(exc)})
-        with self._lock:
-            self._phase = phase
-        self.osd("Schedule", f"{phase.title()} · {bright}%", value=phase, source="schedule")
-        self.webhook("schedule_phase", {"phase": phase, "brightness": bright})
-        return {"applied": True, "phase": phase, **target, "sync": sync, "comfort": comfort}
+        starts = (("night", _hhmm(sc.get("night_start"), 1290)), ("evening", _hhmm(sc.get("evening_start"), 1110)),
+                  ("day", _hhmm(sc.get("day_start"), 420)))
+        # Whatever began last is on now. Counting around midnight allows a night that begins at 00:30.
+        phase = min(starts, key=lambda p: (mins - p[1]) % 1440)[0]
+        return bool(sc.get("enabled")), phase, dict(sc.get(phase) or {})
 
-    # ------------------------------------------------------------------ integrations
-    def home_assistant_yaml(self, base: str) -> str:
-        return f"""# {APP_NAME} – Home Assistant REST integration
-rest_command:
-  orbit_apply_profile:
-    url: "{base}/api/v1/profiles/{{{{ profile | urlencode }}}}/apply"
-    method: POST
-    content_type: "application/json"
-    payload: '{{}}'
-  orbit_sync_brightness:
-    url: "{base}/api/v1/monitors/sync-brightness"
-    method: POST
-    content_type: "application/json"
-    payload: '{{"value": {{{{ brightness | int(50) }}}}}}'
-  orbit_input:
-    url: "{base}/api/v1/monitors/default/kvm"
-    method: POST
-    content_type: "application/json"
-    payload: '{{"input_source": "{{{{ source | default('hdmi1') }}}}"}}'
-
-sensor:
-  - platform: rest
-    name: "Orbit GPU"
-    resource: "{base}/api/v1/gpu/telemetry"
-    scan_interval: 15
-    value_template: "{{{{ value_json.temperature_c | default('n/a') }}}}"
-"""
-
-    def stream_deck(self, base: str, exe: str) -> list[dict[str, Any]]:
-        items = [("Native Max", "profile", "Native Max Refresh"), ("Competitive", "profile", "Competitive"),
-                 ("Night", "profile", "Night"), ("Sync 80%", "bright", 80), ("Input DP", "input", "dp1"), ("Input HDMI", "input", "hdmi1")]
-        out = []
-        for label, kind, val in items:
-            if kind == "profile":
-                out.append({"label": label, "method": "POST", "url": f"{base}/api/v1/profiles/{str(val).replace(' ', '%20')}/apply", "body": {},
-                            "cli": f'{exe} --apply-profile "{val}"'})
-            elif kind == "bright":
-                out.append({"label": label, "method": "POST", "url": f"{base}/api/v1/monitors/sync-brightness", "body": {"value": val},
-                            "cli": f"{exe} --brightness {val} --monitor all"})
-            else:
-                out.append({"label": label, "method": "POST", "url": f"{base}/api/v1/monitors/default/kvm", "body": {"input_source": val},
-                            "cli": f"{exe} --input {val}"})
-        return out
+    def evaluate_schedule(self, *, force: bool = False, now: datetime | None = None) -> dict[str, Any]:
+        """Bring every monitor to the current part of the day, once. Monitors that didn't answer are tried again next time."""
+        with self._schedule_lock:
+            gen = self._schedule_gen
+            _, phase, target = self._schedule_now(now)
+            with self._lock:
+                if force or phase != self._phase:
+                    self._forget_phase()
+                    self._last_schedule = time.monotonic()
+                done = set(self._phase_done)
+            todo = [m for m in self.s.list_monitors(fast=True) if m.monitor_id not in done]
+            if not todo:
+                return {"applied": False, "phase": phase, **target}
+            bright = int(target.get("brightness", 70))
+            sync = self.s.sync_brightness(bright, only={m.monitor_id for m in todo})
+            reached = {r["monitor_id"] for r in sync["monitors"] if r["ok"]}
+            comfort = []
+            for m in todo:
+                if m.monitor_id not in reached:
+                    continue
+                try:
+                    comfort.append(self.s.apply_comfort(m.monitor_id, int(target.get("low_blue_light", 0)), int(target.get("color_temp_k", 6500))))
+                except Exception as exc:
+                    comfort.append({"monitor_id": m.monitor_id, "ok": False, "message": str(exc)})
+            with self._lock:
+                if gen != self._schedule_gen:  # edited while this ran: the next look applies the new values
+                    return {"applied": False, "phase": phase, **target}
+                self._phase = phase
+                self._phase_done |= reached
+                tell = sync["ok"] and not self._phase_told
+                self._phase_told = self._phase_told or tell
+            if tell:
+                self.osd("Schedule", f"{phase.title()} · {bright}%", value=phase, source="schedule")
+            return {"applied": bool(reached), "phase": phase, **target, "sync": sync, "comfort": comfort}

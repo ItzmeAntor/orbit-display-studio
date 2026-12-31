@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 from typing import Any
 
 from ..core.models import ValidationError
+from .jsonfile import load_json, save_json
 
 DEFAULTS: dict[str, Any] = {
     "performance": "auto",          # auto | high | balanced | low
@@ -28,16 +28,11 @@ class Settings:
         self.path = Path(path)
         self._lock = threading.RLock()
         self._data = dict(DEFAULTS)
-        if self.path.exists():
+        loaded, self.load_problem = load_json(self.path)
+        for k, v in (loaded or {}).items():
             try:
-                loaded = json.loads(self.path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    for k, v in loaded.items():
-                        try:
-                            self._data[k] = self._validate(k, v)
-                        except ValidationError:
-                            pass
-            except (OSError, json.JSONDecodeError):
+                self._data[k] = self._validate(k, v)
+            except ValidationError:
                 pass
         # What the running process actually uses (GPU flag can only change on restart).
         self.applied_hardware_acceleration = bool(self._data["hardware_acceleration"])
@@ -73,7 +68,7 @@ class Settings:
         with self._lock:
             self._data.update(clean)
             try:
-                self.path.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+                save_json(self.path, self._data)
             except OSError:
                 pass
         return self.get()

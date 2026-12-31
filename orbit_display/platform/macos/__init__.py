@@ -20,7 +20,7 @@ from typing import Any, Iterator
 from ...core.color import build_ramp
 from ...core.edid import vendor_name
 from ...core.models import ColorHealth, ColorLUT, DisplayMode, UnsupportedFeatureError, ValidationError
-from ..base import DDCSession, DDCTransport, DisplayControl, GPUControl, Platform, SystemHooks
+from ..base import DDCSession, DDCTransport, DisplayControl, Platform, SystemHooks
 
 
 def _load(name: str) -> Any:
@@ -87,7 +87,7 @@ def _displays() -> list[int]:
 def _did(device_name: str) -> int:
     m = re.search(r"(\d+)$", device_name or "")
     if not m:
-        raise ValidationError(f"Unknown display {device_name}")
+        raise ValidationError("Orbit doesn't know this screen")
     return int(m.group(1))
 
 
@@ -124,7 +124,7 @@ class _MacSession(DDCSession):
                 return subprocess.run(["ddcctl", "-d", str(self.index), _DDCCTL[code], str(value)], timeout=4).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
-        raise UnsupportedFeatureError(f"VCP 0x{code:02X} is not exposed by {self.tool} on macOS")
+        raise UnsupportedFeatureError("This setting can't be changed on macOS")
 
 
 class MacDDCTransport(DDCTransport):
@@ -197,7 +197,7 @@ class MacDisplay(DisplayControl):
         did = _did(device_name)
         cur = _cg.CGDisplayCopyDisplayMode(did) if _cg is not None else None
         if not cur:
-            raise UnsupportedFeatureError("CoreGraphics unavailable")
+            raise UnsupportedFeatureError("macOS does not let Orbit control this screen")
         try:
             rot = int(_cg.CGDisplayRotation(did)) // 90
             return DisplayMode(int(_cg.CGDisplayModeGetWidth(cur)), int(_cg.CGDisplayModeGetHeight(cur)),
@@ -224,27 +224,27 @@ class MacDisplay(DisplayControl):
                 if test_only:
                     return True, "Mode supported (test only)"
                 rc = _cg.CGDisplaySetDisplayMode(did, ref, None)
-                return rc == 0, f"Display mode applied: {tw}x{th}@{thz}Hz" if rc == 0 else f"CGDisplaySetDisplayMode failed ({rc})"
-        raise ValidationError(f"Mode {tw}x{th}@{thz}Hz is not offered by this display")
+                return rc == 0, f"Display mode applied: {tw}x{th}@{thz}Hz" if rc == 0 else f"macOS refused the resolution (error {rc})"
+        raise ValidationError(f"This screen does not offer {tw}x{th} at {thz} Hz")
 
     def get_lut(self, device_name: str) -> ColorLUT:
         return ColorLUT.from_any(self._luts.get(device_name))
 
     def apply_lut(self, device_name: str, lut: ColorLUT) -> tuple[bool, str]:
         if _cg is None:
-            raise UnsupportedFeatureError("CoreGraphics unavailable")
+            raise UnsupportedFeatureError("macOS does not let Orbit control this screen")
         did = _did(device_name)
         if not lut.enabled:
             _cg.CGDisplayRestoreColorSyncSettings()
             self._luts.pop(device_name, None)
-            return True, "ColorSync settings restored"
+            return True, "Colors reset"
         ramp = build_ramp(lut)
         F = ctypes.c_float * 256
         rc = _cg.CGSetDisplayTransferByTable(did, 256, F(*ramp[0]), F(*ramp[1]), F(*ramp[2]))
         if rc == 0:
             self._luts[device_name] = lut
-            return True, "Software color applied (CoreGraphics transfer table)"
-        return False, f"CGSetDisplayTransferByTable failed ({rc})"
+            return True, "Colors applied"
+        return False, f"macOS refused the color change (error {rc})"
 
     def get_backlight(self, device_name: str = "") -> dict[str, Any]:
         if shutil.which("brightness"):
@@ -257,29 +257,13 @@ class MacDisplay(DisplayControl):
     def set_backlight(self, pct: int, device_name: str = "") -> tuple[bool, str]:
         if shutil.which("brightness"):
             rc = subprocess.run(["brightness", str(max(0, min(100, int(pct))) / 100)], timeout=3).returncode
-            return rc == 0, f"Built-in brightness set to {pct}%"
-        raise UnsupportedFeatureError("Install the 'brightness' CLI (brew install brightness) for built-in panel control")
+            return rc == 0, f"Brightness {pct}%"
+        raise UnsupportedFeatureError("To change the built-in screen, install the 'brightness' tool: brew install brightness")
 
     def color_health(self, monitor_id: str, device_name: str, *, device_id: str = "", gpu_color: dict[str, Any] | None = None) -> ColorHealth:
         lut = self.get_lut(device_name)
-        recs = ["Night Shift and a custom transfer table stack; use one at a time."] if lut.enabled else []
+        recs = ["Night Shift and Orbit both change the screen colors. Use only one of them."] if lut.enabled else []
         return ColorHealth(monitor_id=monitor_id, status="healthy", software_lut=lut.enabled, recommendations=recs)
-
-
-class MacGPU(GPUControl):
-    name = "metal"
-
-    def adapters(self) -> list[dict[str, Any]]:
-        try:
-            out = subprocess.run(["system_profiler", "SPDisplaysDataType"], capture_output=True, text=True, timeout=8).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        names = re.findall(r"Chipset Model:\s*(.+)", out)
-        return [{"index": i, "name": n.strip(), "vendor": "Apple" if "Apple" in n else "Other", "is_software": False} for i, n in enumerate(names)]
-
-    def pipeline(self) -> dict[str, Any]:
-        a = self.adapters()
-        return {"hardware_3d_accelerated": True, "primary_gpu": a[0]["name"] if a else "", "renderer": "Metal"}
 
 
 class MacHooks(SystemHooks):
@@ -298,4 +282,4 @@ def create_platform() -> Platform:
     t = MacDDCTransport()
     notes = [] if t.tool else ["Install m1ddc or ddcctl with Homebrew for external monitor DDC/CI control."]
     notes.append("Global hotkeys: map 'orbit-display --brightness +10' in Shortcuts.app.")
-    return Platform(name="macos", transport=t, display=MacDisplay(), gpu=MacGPU(), system=MacHooks(), notes=notes)
+    return Platform(name="macos", transport=t, display=MacDisplay(), system=MacHooks(), notes=notes)

@@ -53,8 +53,9 @@ def test_settings_api_and_restart_guard(api):
 
 
 def test_relaunch_command_marks_restart(monkeypatch):
-    monkeypatch.setattr(shell.sys, "argv", ["orbit", "--demo"])
+    monkeypatch.setattr(shell.sys, "argv", ["orbit", "--demo", "--minimized", "--no-gpu"])
     cmd = shell.relaunch_command()
+    assert "--minimized" not in cmd and "--no-gpu" not in cmd  # they were meant for that one start
     assert cmd[-1] == "--restarted" and "--demo" in cmd
     with pytest.raises(UnsupportedFeatureError):
         raise UnsupportedFeatureError("sanity")

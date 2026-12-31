@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import ctypes
-import math
 import subprocess
 import threading
+import time
 import winreg
 from ctypes import wintypes
 from typing import Any
@@ -137,13 +137,11 @@ enable_per_monitor_dpi_v2()
 ENUM_CURRENT_SETTINGS = -1
 CDS_UPDATEREGISTRY = 0x00000001
 CDS_TEST = 0x00000002
-CDS_RESET = 0x40000000
 DISP_CHANGE_SUCCESSFUL = 0
 DISP_CHANGE_RESTART = 1
 
 DM_DISPLAYORIENTATION = 0x00000080
 DM_DISPLAYFIXEDOUTPUT = 0x20000000
-DM_BITSPERPEL = 0x00040000
 DM_PELSWIDTH = 0x00080000
 DM_PELSHEIGHT = 0x00100000
 DM_DISPLAYFREQUENCY = 0x00400000
@@ -151,13 +149,11 @@ DM_DISPLAYFREQUENCY = 0x00400000
 QDC_ONLY_ACTIVE_PATHS = 0x00000002
 
 DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
-DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2
 DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9
 DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE = 10
 DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11
 DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15
 DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE = 16
-DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE = 17
 
 DISPLAYCONFIG_OUTPUT_TECH_NAMES: dict[int, str] = {
     0xFFFFFFFF: "Other",
@@ -284,23 +280,6 @@ class DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
     ]
 
 
-class DISPLAYCONFIG_TARGET_DEVICE_NAME_FLAGS(ctypes.Structure):
-    _fields_ = [("value", wintypes.UINT)]
-
-
-class DISPLAYCONFIG_TARGET_DEVICE_NAME(ctypes.Structure):
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("flags", DISPLAYCONFIG_TARGET_DEVICE_NAME_FLAGS),
-        ("outputTechnology", wintypes.UINT),
-        ("edidManufactureId", wintypes.USHORT),
-        ("edidProductCodeId", wintypes.USHORT),
-        ("connectorInstance", wintypes.UINT),
-        ("monitorFriendlyDeviceName", ctypes.c_wchar * 64),
-        ("monitorDevicePath", ctypes.c_wchar * 128),
-    ]
-
-
 class DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO(ctypes.Structure):
     _fields_ = [
         ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
@@ -358,7 +337,7 @@ class WinDisplayController:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._lut_states: dict[str, ColorLUT] = {}
-        self._hdr_boost_cache: dict[str, int] = {}
+        self._hdr_boost_cache: dict[str, tuple[float, int]] = {}  # device -> (trusted until, percent)
 
         # Resolve dwmapi ordinal 171 (DwmpSDRToHDRBoost) if available
         self._dwm_sdr_boost = None
@@ -529,7 +508,7 @@ class WinDisplayController:
                 return True, "Display mode staged (requires restart)"
             if rc == -1 and test_only and already_active:
                 return True, f"Mode supported (currently active): {dm.dmPelsWidth}x{dm.dmPelsHeight}@{dm.dmDisplayFrequency}Hz"
-            return False, f"ChangeDisplaySettingsExW failed with code {rc}"
+            return False, f"Windows refused this resolution or refresh rate (code {rc})"
 
     # -----------------------------------------------------------------------
     # DisplayConfig: Paths, HDR, WCG/ACM, SDR White Level
@@ -661,13 +640,10 @@ class WinDisplayController:
         with self._lock:
             cfg = self.get_display_config_map().get(self._norm(device_name))
             if cfg is None:
-                raise UnsupportedFeatureError(f"DisplayConfig path not found for {device_name}")
+                raise UnsupportedFeatureError("Windows can't reach this screen right now")
 
             if not cfg["hdr_supported"]:
-                raise UnsupportedFeatureError(
-                    f"Display {device_name} does not report Windows HDR10 support in DisplayConfig "
-                    f"(active mode: {cfg['active_color_mode']}, WCG supported={cfg['wide_color_supported']})"
-                )
+                raise UnsupportedFeatureError("This screen doesn't support HDR")
 
             # Try Win11 24H2+ SET_HDR_STATE first, fallback to legacy SET_ADVANCED_COLOR_STATE
             pkt = DISPLAYCONFIG_SET_HDR_STATE()
@@ -687,28 +663,9 @@ class WinDisplayController:
                 rc = _user32.DisplayConfigSetDeviceInfo(ctypes.byref(leg))
 
             if rc == 0:
-                return True, f"Windows HDR {'enabled' if enabled else 'disabled'} for {device_name}"
-            return False, f"DisplayConfigSetDeviceInfo(HDR) failed with code {rc}"
-
-    def set_wcg_acm(self, device_name: str, enabled: bool) -> tuple[bool, str]:
-        """Toggle Windows 11 Auto Color Management (WCG) when supported."""
-        with self._lock:
-            cfg = self.get_display_config_map().get(self._norm(device_name))
-            if cfg is None:
-                raise UnsupportedFeatureError(f"DisplayConfig path not found for {device_name}")
-            if not cfg["wide_color_supported"]:
-                raise UnsupportedFeatureError(f"Display {device_name} does not support Windows 11 WCG/ACM")
-
-            pkt = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE()
-            pkt.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE
-            pkt.header.size = ctypes.sizeof(pkt)
-            pkt.header.adapterId = cfg["_raw_adapter_id"]
-            pkt.header.id = cfg["target_id"]
-            pkt.value = 1 if enabled else 0
-            rc = _user32.DisplayConfigSetDeviceInfo(ctypes.byref(pkt))
-            if rc == 0:
-                return True, f"Windows WCG/ACM {'enabled' if enabled else 'disabled'} for {device_name}"
-            return False, f"DisplayConfigSetDeviceInfo(WCG) failed with code {rc}"
+                self._hdr_boost_cache.pop(self._norm(device_name), None)
+                return True, f"HDR is {'on' if enabled else 'off'}"
+            return False, f"Windows couldn't change HDR for this screen (code {rc})"
 
     # -----------------------------------------------------------------------
     # Native HDR SDR Content Brightness (dwmapi ordinal 171 + LUT fallback)
@@ -720,8 +677,9 @@ class WinDisplayController:
         nits = float(cfg["sdr_white_level_nits"]) if cfg else 80.0
         # 80..480 nits -> 0..100%
         pct = int(round(max(0.0, min(100.0, (nits - 80.0) / 4.0))))
-        if norm in self._hdr_boost_cache:
-            pct = self._hdr_boost_cache[norm]
+        until, set_pct = self._hdr_boost_cache.get(norm, (0.0, 0))
+        if time.monotonic() < until:
+            pct = set_pct
             nits = round(80.0 + pct * 4.0, 1)
         return {
             "device_name": device_name,
@@ -749,8 +707,10 @@ class WinDisplayController:
                 try:
                     hr = int(self._dwm_sdr_boost(wintypes.HMONITOR(hmonitor), ctypes.c_double(boost)))
                     if hr == 0:
-                        self._hdr_boost_cache[norm] = pct
-                        return True, f"HDR SDR Content Brightness set to {pct}% ({nits:.0f} nits, DwmpSDRToHDRBoost)"
+                        # Windows needs a moment to report the new level. After that, believe Windows: the user
+                        # may move its own slider too.
+                        self._hdr_boost_cache[norm] = (time.monotonic() + 2.0, pct)
+                        return True, f"Brightness {pct}% ({nits:.0f} nits)"
                 except Exception:
                     pass
 
@@ -774,11 +734,11 @@ class WinDisplayController:
                 )
                 ok, msg = self.apply_software_lut(device_name, new_state)
                 if ok:
-                    self._hdr_boost_cache[norm] = pct
-                    return True, f"HDR SDR Content Brightness approximated via Software LUT ({pct}%)"
+                    self._hdr_boost_cache[norm] = (float("inf"), pct)  # Windows never hears about this one
+                    return True, f"Brightness {pct}% (dimmed by Orbit)"
                 return False, msg
 
-            return False, "DwmpSDRToHDRBoost unavailable and LUT fallback disabled"
+            return False, "Windows couldn't change the brightness while HDR is on"
 
     # -----------------------------------------------------------------------
     # Internal Panel Brightness (\\.\LCD DeviceIoControl <1ms + WMI Fallback)
@@ -882,7 +842,7 @@ class WinDisplayController:
                         None,
                     )
                     if ok:
-                        return True, f"Internal panel brightness set to {pct}% via \\\\.\\LCD IOCTL"
+                        return True, f"Laptop screen brightness {pct}%"
                 finally:
                     _kernel32.CloseHandle(h_lcd)
 
@@ -902,21 +862,11 @@ class WinDisplayController:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode == 0:
-                    return True, f"Internal panel brightness set to {pct}% via WMI"
+                    return True, f"Laptop screen brightness {pct}%"
             except Exception as exc:
-                return False, f"Internal brightness update failed: {exc}"
+                return False, f"The laptop screen brightness couldn't be changed: {exc}"
 
-            return False, "Internal brightness control unavailable"
-
-    # Keep legacy aliases for convenience
-    def get_wmi_brightness(self) -> int:
-        info = self.get_internal_brightness()
-        if not info.get("supported"):
-            raise UnsupportedFeatureError("Internal panel brightness control unavailable")
-        return int(info["brightness"])
-
-    def set_wmi_brightness(self, level_pct: int) -> tuple[bool, str]:
-        return self.set_internal_brightness(level_pct)
+            return False, "Windows doesn't let Orbit change the brightness of this laptop screen"
 
     # -----------------------------------------------------------------------
     # 256-Step GDI Software LUT (SetDeviceGammaRamp / GetDeviceGammaRamp)
@@ -969,15 +919,15 @@ class WinDisplayController:
         with self._lock:
             hdc = _gdi32.CreateDCW("DISPLAY", device_name, None, None)
             if not hdc:
-                return False, f"CreateDCW failed for {device_name}"
+                return False, "Windows can't reach this screen right now"
             try:
                 ok = bool(_gdi32.SetDeviceGammaRamp(hdc, ctypes.byref(ramp)))
                 if not ok:
-                    return False, f"SetDeviceGammaRamp rejected ramp for {device_name}"
+                    return False, "Windows didn't accept these colors for this screen"
                 self._lut_states[norm] = lut
                 if lut.enabled:
-                    return True, f"Software LUT applied to {device_name} (bright={lut.brightness}%, gamma={lut.gamma}, {lut.color_temp_k}K)"
-                return True, f"Software LUT reset to identity on {device_name}"
+                    return True, "Colors changed"
+                return True, "Colors are back to normal"
             finally:
                 _gdi32.DeleteDC(hdc)
 
@@ -1068,41 +1018,28 @@ class WinDisplayController:
         nv_vibrance = (nvapi_info or {}).get("digital_vibrance")
         nv_hue = (nvapi_info or {}).get("hue_angle")
 
+        # Only things the user can do something about, in words that need no explanation.
         conflicts: list[str] = []
         recommendations: list[str] = []
+        warming = lut_state.enabled and (lut_state.color_temp_k < 6500 or lut_state.blue_light_filter > 0)
+        double = False
 
-        if hdr_enabled and gdi_lut_active:
-            conflicts.append("Windows HDR is ON while a GDI Software Gamma LUT is active (can clip highlights or distort HDR tone-mapping).")
-            recommendations.append("Reset GDI LUT and use HDR SDR Content Brightness slider instead.")
+        if night_light and warming:
+            double = True
+            conflicts.append("Windows Night light and Orbit are both warming the screen.")
+            recommendations.append("Windows Night light and Orbit are both warming the screen. Turn one of them off.")
+        if hdr_enabled and lut_state.enabled:
+            double = True
+            conflicts.append("HDR is on and Orbit is changing the colors too.")
+            recommendations.append("Orbit's color changes can spoil the bright parts of HDR pictures. Use only one of them.")
+        if nv_attached and nv_vibrance is not None and nv_vibrance != 50 and hdr_enabled:
+            conflicts.append("The graphics card makes colors stronger or weaker while HDR is on.")
+            recommendations.append("Set the color strength back to 50 for true HDR colors.")
+        if nv_attached and nv_hue:
+            conflicts.append("The graphics card is shifting all colors.")
+            recommendations.append("Colors look wrong? Put the colors back to normal in Orbit.")
 
-        if night_light and gdi_lut_active:
-            conflicts.append("Windows Night Light is active simultaneously with a custom GDI Software LUT (double color-temperature shift).")
-            recommendations.append("Disable Windows Night Light or use the monitor's low-blue-light mode or the software LUT alone.")
-
-        if wide_color_acm and gdi_lut_active:
-            conflicts.append("Windows 11 Auto Color Management (ACM) is active alongside GDI Software LUT (may double-clamp gamut).")
-            recommendations.append("Use one color management layer at a time for accurate sRGB/D65.")
-
-        if nv_attached and nv_vibrance is not None and nv_vibrance != 50 and (wide_color_acm or hdr_enabled):
-            conflicts.append(f"GPU digital vibrance ({nv_vibrance}) is non-default while HDR/ACM is active.")
-            recommendations.append("Reset GPU digital vibrance to 50 for color-accurate HDR/ACM output.")
-
-        if nv_attached and nv_hue is not None and nv_hue != 0:
-            conflicts.append(f"GPU hue angle is shifted ({nv_hue} deg).")
-            recommendations.append("Reset GPU hue angle to 0 deg unless intentionally calibrating.")
-
-        if not conflicts and icc_profile and gdi_lut_active:
-            recommendations.append(f"ICC profile '{icc_profile}' is associated; verify vcgt calibration does not stack with Software LUT.")
-
-        if hdr_enabled:
-            recommendations.append("In HDR mode, DDC brightness (0x10) is typically locked by monitor scalar; use SDR Content Brightness.")
-
-        if any("GDI Software" in c or "HDR" in c for c in conflicts):
-            status = "conflict"
-        elif conflicts:
-            status = "warning"
-        else:
-            status = "healthy"
+        status = "conflict" if double else ("warning" if conflicts else "healthy")
 
         return ColorHealth(
             monitor_id=monitor_id,
@@ -1120,7 +1057,7 @@ class WinDisplayController:
         )
 
     def reset_windows_color_state(self, device_name: str) -> tuple[bool, str]:
-        """Safely reset GDI Software LUT and clear HDR boost cache for a display."""
+        """Neutral colors, and forget the HDR brightness Orbit set."""
         norm = self._norm(device_name)
         self._hdr_boost_cache.pop(norm, None)
         return self.reset_lut(device_name)

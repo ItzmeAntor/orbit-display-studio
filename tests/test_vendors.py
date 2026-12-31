@@ -1,11 +1,11 @@
 import pytest
 
-from orbit_display.core.models import NotFoundError, ValidationError
-from orbit_display.vendors import VendorRegistry
+from orbit_display.core.models import ValidationError
+from orbit_display.vendors import SEMANTIC_VOCABULARY, VendorRegistry
 
 
-def test_resolve(tmp_path):
-    r = VendorRegistry(tmp_path)
+def test_resolve():
+    r = VendorRegistry()
     assert r.resolve("ACR").vendor_id == "acer"
     assert r.resolve("DEL").vendor_id == "dell"
     assert r.resolve("ACI").vendor_id == "asus"
@@ -13,8 +13,8 @@ def test_resolve(tmp_path):
     assert r.resolve("ACR", is_internal=True).vendor_id == "internal"
 
 
-def test_encode_decode(tmp_path):
-    acer = VendorRegistry(tmp_path).get("acer")
+def test_encode_decode():
+    acer = VendorRegistry().get("acer")
     od = acer.control("overdrive")
     assert od.encode(2) == 2 and od.decode(1) == 1
     with pytest.raises(ValidationError):
@@ -23,8 +23,8 @@ def test_encode_decode(tmp_path):
     assert bl.encode(100) == 4095 and bl.decode(4095) == 100
 
 
-def test_acer_conflicts(tmp_path):
-    r = VendorRegistry(tmp_path)
+def test_acer_conflicts():
+    r = VendorRegistry()
     acer = r.get("acer")
     res = r.check_conflicts(acer, 0xE7, 2, {0xE6: 1})
     codes = {w["code"] for w in res["warnings"]}
@@ -33,26 +33,17 @@ def test_acer_conflicts(tmp_path):
     assert not r.check_conflicts(r.get("dell"), 0x10, 50, {})["has_warnings"]
 
 
-def test_user_pack(tmp_path):
-    r = VendorRegistry(tmp_path)
-    pack = r.save_user_pack({
-        "vendor_id": "msi-custom", "name": "MSI custom", "pnp_codes": ["MSI"],
-        "registers": [{"code": "0xE0", "name": "Response time", "values": {"0": "Normal", "1": "Fast"}}],
-        "controls": [{"key": "overdrive", "code": "0xE0", "levels": [0, 1]}],
-    })
-    assert r.resolve("MSI").vendor_id == "msi-custom"
-    assert pack.control("overdrive").code == 0xE0 and pack.control("brightness") is not None
-    (tmp_path / "broken.json").write_text("{nope", encoding="utf-8")
-    r.reload()
-    assert any("broken.json" in e for e in r.load_errors)
-    assert r.delete_user_pack("msi-custom")
-    with pytest.raises(NotFoundError):
-        r.delete_user_pack("msi-custom")
-
-
-def test_user_pack_validation(tmp_path):
-    r = VendorRegistry(tmp_path)
-    with pytest.raises(ValidationError):
-        r.save_user_pack({"vendor_id": "../evil"})
-    with pytest.raises(ValidationError):
-        r.save_user_pack({"vendor_id": "ok", "controls": [{"key": "self_destruct", "code": 1}]})
+def test_warnings_and_labels_are_plain_words():
+    """Everything a user can see: no register codes, and no warning that only says a setting is undocumented."""
+    r = VendorRegistry()
+    seen = [v["label"] for v in SEMANTIC_VOCABULARY.values()]
+    for pack in r.packs:
+        for c in pack.controls:
+            assert "code_hex" not in c.to_dict()
+            seen += [c.note, *(c.labels or [])]
+            for value in (0, 1, 2, 9):
+                seen += [w["message"] for w in r.check_conflicts(pack, c.code, value, {0xE6: 1})["warnings"]]
+    assert not [t for t in seen if "0x" in t or "register" in t.lower() or "vcp" in t.lower()]
+    acer = r.get("acer")
+    assert not r.check_conflicts(acer, 0xE6, 1, {})["has_warnings"]   # Adaptive-Sync just works
+    assert not r.check_conflicts(acer, 0xEA, 1, {})["has_warnings"]
