@@ -2,8 +2,8 @@
 
     python scripts/bump_version.py 1.2.0
 
-Updates: orbit_display/services/paths.py, pyproject.toml and the Windows
-installer, and opens a CHANGELOG section if missing.
+Updates: orbit_display/services/paths.py, pyproject.toml, the Windows installer
+and the README download name, and opens a CHANGELOG section if missing.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ FILES = [
     ("pyproject.toml", r'(?m)^version = "[^"]+"', 'version = "{v}"'),
     ("packaging/windows/installer.iss", r'#define AppVersion "[^"]+"', '#define AppVersion "{v}"'),
     ("packaging/windows/installer.iss", r"VersionInfoVersion=[\d.]+", "VersionInfoVersion={v}.0"),
+    ("README.md", r"OrbitDisplayStudio-[\d.]+-Setup\.exe", "OrbitDisplayStudio-{v}-Setup.exe"),
 ]
 
 
