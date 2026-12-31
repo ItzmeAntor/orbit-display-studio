@@ -140,6 +140,10 @@ class GuardedSequence:
     reason: str = ""
 
 
+# Controls that no reset touches, but whose normal state is the same everywhere: sound on, buttons unlocked, extras off.
+PLAIN_DEFAULTS = {"mute": 0, "osd_lock": 0, "eco_mode": 0, "low_latency": 0}
+
+
 @dataclass
 class VendorPack:
     vendor_id: str
@@ -151,6 +155,7 @@ class VendorPack:
     sequences: list[GuardedSequence] = field(default_factory=list)
     reset_picture: list[tuple[int, int]] = field(default_factory=list)
     reset_gaming: list[tuple[int, int]] = field(default_factory=list)
+    factory_known: bool = False  # the reset values are this brand's own factory values, not a general guess
     input_values: dict[int, str] = field(default_factory=dict)  # overrides for 0x60 labels
     input_code: int = 0x60
 
@@ -162,6 +167,11 @@ class VendorPack:
 
     def sequence_for(self, key: str) -> GuardedSequence | None:
         return next((s for s in self.sequences if s.target_key == key), None)
+
+    def default_of(self, ctl: SemanticControl) -> int | None:
+        """The normal value of a control, the same one a reset writes. None if it isn't known for this brand."""
+        raw = dict([*self.reset_picture, *self.reset_gaming]).get(ctl.code) if self.factory_known else None
+        return PLAIN_DEFAULTS.get(ctl.key) if raw is None else ctl.decode(raw)
 
     def to_dict(self) -> dict[str, Any]:
         return {"vendor_id": self.vendor_id, "name": self.name}

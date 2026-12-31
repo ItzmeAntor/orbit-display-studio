@@ -466,7 +466,7 @@ button[aria-busy=true] { cursor: progress; }
 .phases { display: grid; gap: 12px; margin-top: 14px; transition: opacity .25s; }
 .phases[aria-disabled=true] { opacity: .45; }
 .phase { border: 1px solid var(--sheet-line); border-radius: 20px; background: #fff; padding: 14px 16px 4px; }
-.phase-head { display: flex; align-items: center; gap: 12px; }
+.phase-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .phase-head .ic, .tip .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--sheet-soft); color: #3a3437; flex: none; }
 .phase-head .ic svg, .tip .ic svg { width: 20px; height: 20px; }
 .phase-head b { font-size: 15px; font-weight: 650; flex: 1; }
@@ -496,3 +496,16 @@ input.color { width: 56px; height: 34px; padding: 0; border: 0; background: none
 .problems small { color: var(--sheet-muted); }
 a.btn { text-decoration: none; display: inline-block; }
 @media (max-width: 640px) { .rule { grid-template-columns: minmax(0, 1fr) auto auto; } .rule select { grid-column: 1 / -1; grid-row: 2; } }
+
+/* default value of a setting: plain text while it is set, a button when something else is */
+.ctl-name { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; }
+.default { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px 3px 8px; border-radius: 999px; background: #ffe9d8; color: #7a3306; font-size: 12px; font-weight: 650; white-space: nowrap; transition: background .2s; }
+.default svg { width: 12px; height: 12px; stroke-width: 2.6; }
+.default:hover { background: #ffdcc0; }
+.default:disabled { background: none; color: var(--sheet-muted); padding: 3px 0; font-weight: 500; cursor: default; }
+.default:disabled svg { display: none; }
+.setting-text .default { margin-top: 5px; }
+section > .default { margin: -4px 0 8px; } section > div > .default { margin: -4px 0 8px; }
+.page:focus { outline: none; }
+.all-back { margin-top: 20px; } .all-back[hidden] { display: none; }
+.btn svg { width: 14px; height: 14px; margin-right: 7px; vertical-align: -2px; stroke-width: 2.4; }

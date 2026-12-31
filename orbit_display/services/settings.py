@@ -56,7 +56,7 @@ class Settings:
 
     def get(self) -> dict[str, Any]:
         with self._lock:
-            out = dict(self._data)
+            out: dict[str, Any] = {**self._data, "defaults": dict(DEFAULTS)}
         out["applied_hardware_acceleration"] = self.applied_hardware_acceleration
         out["restart_required"] = out["hardware_acceleration"] != self.applied_hardware_acceleration
         return out

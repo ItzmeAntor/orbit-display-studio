@@ -347,3 +347,7 @@ class SafetyTimer:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+CROSSHAIR_DEFAULTS: dict[str, Any] = {"enabled": False, "style": "cross", "color": "#ff7a1a", "size": 24, "thickness": 2, "gap": 4,
+                                      "opacity": 0.9, "dot": True}

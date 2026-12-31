@@ -501,7 +501,7 @@ def test_display_events_are_heard_without_the_engine(studio, monkeypatch):
 
 def test_status_has_exactly_what_the_window_uses(studio):
     assert set(studio.automation.status()) == {
-        "config", "brightness_keys_supported", "brightness_keys_running", "running", "hotkeys_supported", "hotkeys_failed",
+        "config", "defaults", "brightness_keys_supported", "brightness_keys_running", "running", "hotkeys_supported", "hotkeys_failed",
         "front_app", "active_profile", "schedule_phase"}
 
 

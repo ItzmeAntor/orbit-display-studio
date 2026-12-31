@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — 2026-12-31
+* New: every setting shows its default. When you change something, the default becomes a button that puts it back.
+* New: "All back to default" at the bottom of each page.
+* "Your monitor doesn't say what this is set to" disappears once you pick something.
+* Fixed: when a change can't be saved, sliders and lists go back to the value that is really set.
+* Fixed: "Reset picture" now also resets the picture mode and color strength, and "See in dark places" goes back to 5.
+
 ## 1.3.0 — 2026-12-31
 * New, simpler window: 16 pages in plain words instead of 31. Eye comfort is on the home screen, looks are switched with one press, and every text is available in Bangla.
 * Hold a Fn brightness key and move the mouse: the screen under the mouse takes over at once. Brightness glides instead of jumping.

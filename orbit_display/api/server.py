@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from ..core.models import OrbitError, ValidationError, strict_int
+from ..core.models import CROSSHAIR_DEFAULTS, OrbitError, ValidationError, strict_int
 from ..services.paths import APP_NAME, PUBLISHER, VERSION
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "ui" / "web"
@@ -240,7 +240,7 @@ def build_router(s: Any) -> Router:  # noqa: C901 - flat route table on purpose
     # ---------------- crosshair
     @A("GET", "/api/v1/crosshair")  # Software crosshair config
     def _(q: Request) -> Any:
-        return s.get_crosshair()
+        return {**s.get_crosshair(), "defaults": CROSSHAIR_DEFAULTS}
 
     @A("POST", "/api/v1/crosshair")  # Update software crosshair
     def _(q: Request) -> Any:

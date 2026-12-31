@@ -160,7 +160,7 @@ class Automation:
             front = ""
         with self._lock:
             return {
-                "running": self.running, "config": copy.deepcopy(self.config), "active_profile": self.active_profile,
+                "running": self.running, "config": copy.deepcopy(self.config), "defaults": default_config(), "active_profile": self.active_profile,
                 "schedule_phase": self._phase, "front_app": front,
                 "brightness_keys_supported": self.keys.supported, "brightness_keys_running": self.keys.running,
                 "hotkeys_supported": self.s.platform.system.supports_hotkeys,

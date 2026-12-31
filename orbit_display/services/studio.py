@@ -20,6 +20,7 @@ from typing import Any
 from ..core.ddc import DDCEngine
 from ..core.edid import vendor_name
 from ..core.models import (
+    CROSSHAIR_DEFAULTS,
     ColorLUT, ConfirmationRequiredError, DisplayMode, Monitor, NotFoundError, OrbitError, Profile, SafetyTimer,
     UnsupportedFeatureError, ValidationError, VCPDefinition, VCPReading, strict_float, strict_int,
 )
@@ -96,7 +97,7 @@ class Studio:
         self._monitors_ts = 0.0
         self._identity: dict[str, str] = {}  # device name -> which physical monitor is on it
         self._hydrating = False
-        self._crosshair = {"enabled": False, "style": "cross", "color": "#FF7A1A", "size": 24, "thickness": 2, "gap": 4, "opacity": 0.9, "dot": True}
+        self._crosshair = dict(CROSSHAIR_DEFAULTS)
         self._timers: dict[str, dict[str, Any]] = {}
         self._latest_timer: str | None = None
         self._set_levels: dict[tuple[str, str], int] = {}  # last level Orbit set, for monitors that never say what they are set to
@@ -365,7 +366,8 @@ class Studio:
             listed = (not caps) or c.code in caps or pack.register(c.code) is not None
             entry = c.to_dict()
             entry.update({"name": d.name, "listed_in_caps": c.code in caps, "available": mon.ddc_supported and listed,
-                          "caution": d.caution, "options": None, "value": None, "raw": None, "maximum": None, "reported": True})
+                          "caution": d.caution, "options": None, "value": None, "raw": None, "maximum": None, "reported": True,
+                          "default": pack.default_of(c)})
             if c.levels is None and d.values:
                 opts = dict(d.values)
                 if c.key == "input" and pack.input_values:
@@ -1052,6 +1054,11 @@ class Studio:
                 if ok:
                     self._remember_levels(mon, ups)
                     actions.append("picture_defaults")
+            if self.platform.gpu.display_color(mon.device_name).get("attached"):
+                try:
+                    self.platform.gpu.set_vibrance(mon.device_name, 50)
+                except OrbitError:
+                    pass
         if sc in ("gaming", "all"):
             self.set_crosshair({"enabled": False})
             actions.append("crosshair_off")

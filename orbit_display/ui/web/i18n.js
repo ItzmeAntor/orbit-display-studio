@@ -14,7 +14,8 @@ const T = {
     // messages
     actionFailed: "কাজ হয়নি। আবার চেষ্টা করুন।", tryAgain: "আবার চেষ্টা করুন", offline: "Orbit সাড়া দিচ্ছে না। ঘড়ির পাশের আইকন থেকে Orbit বন্ধ করে আবার চালু করুন।", timedOut: "মনিটর অনেক দেরি করছে। আবার চেষ্টা করুন।",
     perfDown: "Orbit যেন মসৃণ চলে, তাই পেছনের ছবি এখন একটু সরল।", copied: "কপি হয়েছে", copyFailed: "কপি করা যায়নি। লেখাটি বেছে Ctrl+C চাপুন।", apiKeyPrompt: "এই Orbit-এর জন্য একটি কী দরকার:",
-    saved: "সংরক্ষিত", save: "সংরক্ষণ", apply: "প্রয়োগ করুন", delete: "মুছুন", copy: "কপি", on: "চালু", more: "আরও", name: "নাম",
+    saved: "সংরক্ষিত", save: "সংরক্ষণ", apply: "প্রয়োগ করুন", delete: "মুছুন", copy: "কপি", on: "চালু", off: "বন্ধ", more: "আরও", name: "নাম",
+    defaultIs: "ডিফল্ট: {v}", bestIs: "সেরা: {v}", putBack: "ডিফল্টে ফেরান", allBack: "সব ডিফল্টে ফেরান", allBackDone: "ডিফল্টে ফিরেছে", defaultList: "ডিফল্ট তালিকা", listAsk: "আপনার তালিকা বদলে Orbit-এর নিজের তালিকা দেবেন?",
     // monitor controls
     notKnown: "অজানা", pickOne: "একটি বাছুন…", notReported: "এটা এখন কীসে আছে, আপনার মনিটর জানায় না। সেট করতে একটি বাছুন।",
     c_contrast: "কনট্রাস্ট", c_sharpness: "তীক্ষ্ণতা", c_picture_mode: "ছবির মোড", c_color_preset: "রঙের ধরন",
@@ -30,7 +31,7 @@ const T = {
     nothingHere: "এই মনিটরে এখানে বদলানোর কিছু নেই।",
     // eye comfort and picture
     comfortLead: "স্ক্রিনকে উষ্ণ আর চোখের জন্য আরামদায়ক করে, বিশেষ করে রাতে।", comfortSub: "সন্ধ্যার জন্য উষ্ণ রং", blueLight: "নীল আলো কমান", warmth: "উষ্ণতা", normalColors: "স্বাভাবিক রঙে ফিরুন", colorsNormal: "রং আবার স্বাভাবিক",
-    vibrance: "রঙের গাঢ়তা", vibranceNote: "৫০ স্বাভাবিক। বাড়ালে রং আরও গাঢ় হয়।", displayMode: "স্ক্রিনের মাপ ও মসৃণতা", displayModeSub: "রেজোলিউশন ও রিফ্রেশ রেট", hdrSub: "সিনেমা ও গেমে আরও ঝলমলে আলো",
+    vibrance: "রঙের গাঢ়তা", vibranceNote: "বাড়ালে রং আরও গাঢ় হয়।", displayMode: "স্ক্রিনের মাপ ও মসৃণতা", displayModeSub: "রেজোলিউশন ও রিফ্রেশ রেট", hdrSub: "সিনেমা ও গেমে আরও ঝলমলে আলো",
     hdrNote: "HDR সিনেমা ও গেমের জন্য। সাধারণ অ্যাপ HDR ছাড়া বেশি ভালো দেখাতে পারে।", hdrFailed: "Windows এই স্ক্রিনের HDR বদলাতে পারেনি।", sdrBrightness: "সাধারণ অ্যাপের উজ্জ্বলতা",
     monitorPage: "ইনপুট, শব্দ ও পাওয়ার", monitorPageSub: "ইনপুট বদল, ভলিউম, স্ক্রিন বন্ধ, রিসেট",
     modesNA: "এটা বদলাতে সিস্টেমের ডিসপ্লে সেটিংস ব্যবহার করুন।", resolution: "রেজোলিউশন", current: "এখন", resolutionNote: "সবচেয়ে বড়টি সবচেয়ে স্পষ্ট।", refresh: "মসৃণতা", refreshNote: "সংখ্যা যত বেশি, নড়াচড়া তত মসৃণ।",

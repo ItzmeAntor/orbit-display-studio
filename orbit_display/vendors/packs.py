@@ -81,15 +81,16 @@ def _acer() -> VendorPack:
                      when=lambda v: v is not None and v > 0, state_code=0xE6, state_value=1),
         ConflictRule("acm_pumping", 0xE4, "warning", "Auto contrast changes the brightness by itself while you watch. Off is best for most people.",
                      when=lambda v: v is None or v != 0),
-        ConflictRule("black_boost_washout", 0xE5, "warning", "Above 6, dark parts of the picture can turn grey. 0 to 4 looks best.",
+        ConflictRule("black_boost_washout", 0xE5, "warning", "Above 6, dark parts of the picture can turn grey. 5 is normal.",
                      when=lambda v: v is not None and v > 6),
     ]
     return VendorPack(
         vendor_id="acer", name="Acer", pnp_codes={"ACR"},
         registers=registers, controls=controls, rules=rules,
         sequences=[GuardedSequence("overdrive", 0xE6, 1, 0, "Acer firmware locks Overdrive while Adaptive-Sync is on")],
-        reset_picture=STANDARD_RESET_PICTURE + [(0xE4, 0), (0xE8, 0)],
-        reset_gaming=[(0xE2, 0), (0xE4, 0), (0xE5, 0), (0xE6, 0), (0xE7, 1), (0xE6, 1)],
+        reset_picture=[(0xE2, 0)] + STANDARD_RESET_PICTURE + [(0xE4, 0), (0xE8, 0)],
+        factory_known=True,
+        reset_gaming=[(0xE2, 0), (0xE4, 0), (0xE5, 5), (0xE6, 0), (0xE7, 1), (0xE6, 1)],
     )
 
 
