@@ -520,7 +520,7 @@ function drawCrosshair(g, c, cx, cy) {
 // ================================================================== LOOKS
 // The built-in looks keep their stored names (rules and shortcuts refer to them) and get friendly ones here.
 const LOOKS = {
-  "Native Max Refresh": () => [t("look_smooth", "Smoothest"), t("look_smooth_h", "The highest smoothness your screen can do")],
+  "Native Max Refresh": () => [t("look_smooth", "Smoothest"), t("look_smooth_h", "As smooth as possible")],
   Competitive: () => [t("look_game", "Gaming"), t("look_game_h", "Fast and clear")],
   Cinema: () => [t("look_movie", "Movies"), t("look_movie_h", "Soft, natural colors")],
   Reading: () => [t("look_read", "Reading"), t("look_read_h", "Easy on the eyes")],

@@ -21,7 +21,7 @@
   --radius-stage: 38px;
   --radius-card: 22px;
   --radius-sheet: 30px;
-  --font: "Inter", "Inter Variable", "Segoe UI Variable Display", "Segoe UI", "SF Pro Display", -apple-system, system-ui, "Noto Sans", "Noto Sans Bengali", "Noto Sans Devanagari", sans-serif;
+  --font: "Inter", "Inter Variable", "Segoe UI Variable Display", "Segoe UI", "Nirmala UI", "SF Pro Display", -apple-system, system-ui, "Noto Sans", "Noto Sans Bengali", "Noto Sans Devanagari", sans-serif;
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, "Liberation Mono", monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --spring: cubic-bezier(.34, 1.56, .64, 1);

@@ -22,21 +22,31 @@ def _bangla() -> dict[str, str]:
     return dict(re.findall(r'(\w+): "((?:[^"\\]|\\.)*)"', js[js.index("  bn: {"):js.index("let lang")]))
 
 
-def test_bangla_is_complete():
+TITLES = {"fnKeys", "hideWinPopup", "keepMode", "appRulesOn", "tip_fn", "tip_switch", "tip_night", "tip_tray", "tip_dark"}
+
+
+def test_bangla_explains_and_english_names():
+    """Names, buttons and choices are English everywhere. Sentences are Bangla, with those English names in them."""
     en, bn = _english(), _bangla()
-    assert not [k for k in en if k not in bn], [k for k in en if k not in bn]
-    extra = [k for k in bn if k not in en and not k.startswith(("lvl_", "popup_"))]
-    assert not extra, extra
+    assert not [k for k in bn if k not in en], [k for k in bn if k not in en]
     for k, v in en.items():
-        assert sorted(re.findall(r"\{\w+\}", v)) == sorted(re.findall(r"\{\w+\}", bn[k])), k
+        words, sentence = len(v.split()), v.rstrip("”").endswith((".", "?", "!"))
+        if k in TITLES:
+            assert k not in bn, f"titles are English: {k}"
+        elif (sentence and words >= 3) or words >= 7:
+            assert k in bn, f"explain this in Bangla: {k}: {v}"
+        elif words <= 3 and not sentence:
+            assert k not in bn, f"a name stays English: {k}: {v}"
+        if k in bn:
+            assert sorted(re.findall(r"\{\w+\}", v)) == sorted(re.findall(r"\{\w+\}", bn[k])), k
+            assert re.search("[\u0980-\u09ff]", bn[k]), k
 
 
-def test_titles_and_popup_names_are_translated():
-    from orbit_display.ui.popup_styles import STYLES
-    bn, pages = _bangla(), (WEB / "pages.js").read_text(encoding="utf-8")
-    assert all("popup_" + s in bn for s in STYLES)
-    for name, title, key in re.findall(r'^const (\w+) = \{\n  title: "([^"]*)",(?: key: "(\w+)",)?', pages, re.M):
-        assert title == "HDR" or (key or name) in bn, name
+def test_bangla_texts_name_things_that_exist():
+    """A text that sends the user to "Eye comfort" must use the name on the screen."""
+    names, bn = set(_english().values()), " ".join(_bangla().values())
+    for name in ("Eye comfort", "Day and night", "Find screens again", "Normal"):
+        assert name in bn and (name in names or name == "Normal"), name
 
 
 def test_no_jargon():

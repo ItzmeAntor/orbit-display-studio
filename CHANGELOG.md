@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1 — 2026-12-31
+* Clearer Bangla: titles, buttons and choices stay English, and only the explanations are Bangla, rewritten in everyday words. The language is now called "English + বাংলা".
+* Bangla text uses the clean Windows font (Nirmala UI) instead of whichever Bangla font is installed.
+
 ## 1.4.0 — 2026-12-31
 * New: every setting shows its default. When you change something, the default becomes a button that puts it back.
 * New: "All back to default" at the bottom of each page.
